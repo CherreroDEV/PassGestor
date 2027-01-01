@@ -10,6 +10,7 @@
     "core:event:allow-unlisten",
     "allow-app-status",
     "allow-theme-set",
+    "allow-tray-set",
     "allow-session-touch",
     "allow-vault-list-recent",
     "allow-vault-forget-recent",

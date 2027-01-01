@@ -9,9 +9,10 @@ export interface Status {
   open: boolean;
   vaultName: string | null;
   hasRecovery: boolean;
-  lockReason: "manual" | "idle" | "minimized" | "system" | null;
+  lockReason: "manual" | "idle" | "minimized" | "hidden" | "system" | null;
   portable: boolean;
   theme: Theme;
+  tray: boolean;
   version: string;
 }
 export interface VaultRef { ref: string; name: string }
@@ -148,6 +149,7 @@ export interface Preview { format: string; count: number; skipped: number; inval
 export const api = {
   status: () => invoke<Status>("app_status"),
   setTheme: (theme: Theme) => invoke<void>("theme_set", { theme }),
+  setTray: (enabled: boolean) => invoke<void>("tray_set", { enabled }),
   touch: () => invoke<void>("session_touch"),
   recent: () => invoke<VaultRef[]>("vault_list_recent"),
   forget: (reference: string) => invoke<void>("vault_forget_recent", { reference }),
@@ -208,6 +210,7 @@ export const ERRORS: Record<string, string> = {
   too_new: "Esta bóveda se creó con una versión más reciente. Actualiza PassGestor para abrirla.",
   unlock_failed: "Contraseña o clave incorrecta. Revisa mayúsculas y distribución del teclado.",
   damaged: "La bóveda está dañada o alguien la ha modificado. Puedes restaurar una copia de seguridad.",
+  tray: "Windows no ha permitido mostrar el icono. Al cerrar la ventana, el programa se cerrará como siempre.",
   hello_canceled: "Windows Hello se ha cancelado. Inténtalo de nuevo o escribe la contraseña maestra.",
   hello_unavailable: "Windows Hello no está disponible ahora. Escribe la contraseña maestra.",
   hello_expired: "Hoy toca escribir la contraseña maestra. Después podrás volver a usar Windows Hello.",

@@ -349,7 +349,7 @@ Reglas:
 | Comando | Entrada | Salida | Estado |
 |---|---|---|---|
 | `app_status` | — | `{ open, vaultName?, hasRecovery, lockReason?, portable, theme, version }` | cualquiera |
-| `theme_set` | `theme` | — | cualquiera |
+| `theme_set` / `tray_set` | `theme` / `enabled` | — | cualquiera |
 | `vault_list_recent` / `vault_forget_recent` | — / `ref` | `[{ ref, name }]` / — | cualquiera |
 | `vault_choose_existing` / `vault_choose_new` | — | `{ ref, name }?` | cualquiera |
 | `vault_create` | `ref, password, withRecovery` | `{ recoveryKey? }` | bloqueada |
@@ -420,6 +420,14 @@ La firma PKCS#1 v1.5 es determinista, por lo que el mismo reto reproduce la mism
 - **Caducidad:** pasados entre 1 y 90 días (14 por defecto) sin usar la contraseña maestra, se exige. Un reloj atrasado cuenta como caducado. Es una política de la aplicación, no una garantía criptográfica.
 - El diálogo lo muestra otro proceso de Windows, que no puede ponerse delante por sí mismo. PassGestor le cede el primer plano y le da el foco una sola vez.
 - Se ofrece automáticamente solo al arrancar; tras un bloqueo hay que pulsar el botón, porque puede no haber nadie delante.
+
+#### Área de notificación (opcional)
+
+Desactivada por defecto; se guarda en las preferencias, porque debe conocerse con la bóveda cerrada. Con ella activa, cerrar la ventana la oculta y deja un icono con las acciones abrir, bloquear y salir.
+
+- Ocultar la ventana equivale a minimizarla: bloquea la bóveda si `lock_on_minimize` está activo. El bloqueo por inactividad, por Windows y el borrado del portapapeles siguen funcionando con la ventana oculta.
+- Nunca se oculta sin icono: si no se pudo crear, cerrar la ventana sale de la aplicación.
+- El icono no indica si hay una bóveda abierta ni su nombre.
 
 ### 4.6 Endurecimiento de WebView2
 

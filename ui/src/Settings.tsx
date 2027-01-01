@@ -82,7 +82,7 @@ export function Settings({ status, refresh, notify, copied }: Shared & { status:
         <h2>Bloqueo y portapapeles</h2>
         <label className="pick">Bloquear tras inactividad {number("autolock_secs", [[30, "30 segundos"], [60, "1 minuto"], [300, "5 minutos"], [900, "15 minutos"], [1800, "30 minutos"], [3600, "1 hora"]])}</label>
         <label className="pick">Borrar el portapapeles tras {number("clipboard_secs", [[5, "5 segundos"], [10, "10 segundos"], [20, "20 segundos"], [30, "30 segundos"], [60, "1 minuto"], [120, "2 minutos"]])}</label>
-        <Check label="Bloquear al minimizar" checked={security.lock_on_minimize} onChange={(e) => save({ ...security, lock_on_minimize: e.target.checked })} />
+        <Check label="Bloquear al minimizar u ocultar la ventana" checked={security.lock_on_minimize} onChange={(e) => save({ ...security, lock_on_minimize: e.target.checked })} />
         <Check label="Ocultar la ventana en capturas y pantalla compartida" checked={security.block_capture} onChange={(e) => save({ ...security, block_capture: e.target.checked })} />
         <p className="hint">Al bloquear o suspender Windows, la bóveda se bloquea siempre.</p>
       </section>
@@ -119,6 +119,18 @@ export function Settings({ status, refresh, notify, copied }: Shared & { status:
           <button type="button" onClick={() => begin("export")}>{TITLES.export}</button>
           <button type="button" onClick={() => begin("purge")}>{TITLES.purge}</button>
         </div>
+      </section>
+      <section>
+        <h2>Acceso rápido</h2>
+        <Check label="Seguir en los iconos ocultos al cerrar la ventana" name="tray" checked={status.tray} onChange={(e) => { const on = e.target.checked; void page.run(async () => { await api.setTray(on); await refresh(); }); }} />
+        {status.tray && (
+          <p className="hint">
+            Un clic en el icono, junto al reloj, vuelve a abrir la ventana; con el botón derecho puedes bloquear o salir.
+            {security.lock_on_minimize
+              ? " La bóveda se bloquea al ocultarla. Para encontrarla abierta, desactiva arriba «Bloquear al minimizar u ocultar la ventana»."
+              : " La bóveda sigue abierta hasta que pase el tiempo de inactividad o se bloquee Windows."}
+          </p>
+        )}
       </section>
       <section>
         <h2>Apariencia</h2>

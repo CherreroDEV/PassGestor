@@ -29,6 +29,8 @@ pub struct Recent {
 #[serde(default)]
 struct Data {
     theme: Theme,
+    /// Seguir en el area de notificacion al cerrar la ventana.
+    tray: bool,
     recent: Vec<Recent>,
 }
 
@@ -71,6 +73,15 @@ impl Store {
 
     pub fn set_theme(&mut self, theme: Theme) {
         self.data.theme = theme;
+        self.save();
+    }
+
+    pub fn tray(&self) -> bool {
+        self.data.tray
+    }
+
+    pub fn set_tray(&mut self, enabled: bool) {
+        self.data.tray = enabled;
         self.save();
     }
 
@@ -140,6 +151,19 @@ mod tests {
         let id = s.recent()[0].id.clone();
         s.forget(&id);
         assert_eq!(Store::load(dir.path()).recent().len(), 1);
+    }
+
+    #[test]
+    fn tray_is_off_by_default_and_remembered() {
+        let dir = tempfile::tempdir().expect("dir");
+        let mut s = Store::load(dir.path());
+        assert!(!s.tray());
+        s.set_tray(true);
+        assert!(Store::load(dir.path()).tray());
+        // Un archivo de una version anterior, sin el campo, sigue siendo valido.
+        std::fs::write(dir.path().join("settings.json"), br#"{"theme":"light","recent":[]}"#).expect("escribir");
+        let s = Store::load(dir.path());
+        assert!(!s.tray() && s.theme() == Theme::Light);
     }
 
     #[test]

@@ -22,6 +22,12 @@ const clipboard = () => readFileSync(join(folder, "clipboard.txt"), "utf8");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const powershell = (code) => execFileSync("powershell", ["-NoProfile", "-Command", code], { encoding: "utf8" }).trim();
 
+// Solo se admite una instancia: otra abierta recibiria las ordenes de esta prueba.
+if (powershell("@(Get-Process passgestor -ErrorAction SilentlyContinue).Count") !== "0") {
+  rmSync(folder, { recursive: true, force: true });
+  console.error("Cierra antes PassGestor (tambien en los iconos ocultos)");
+  process.exit(1);
+}
 const app = spawn(exe, {
   env: { ...process.env, PASSGESTOR_E2E_FOLDER: folder, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` },
   stdio: "ignore",
@@ -329,7 +335,7 @@ try {
   await has("Se bloqueó por inactividad");
   check(Date.now() - idle > 20_000, "se bloquea por inactividad, con aviso previo");
   await unlock();
-  const win32 = `Add-Type -Name W -Namespace N -MemberDefinition '[DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string c,string t);[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h,int n);[DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr h,uint m,IntPtr w,IntPtr l);[DllImport("user32.dll")] public static extern bool GetWindowDisplayAffinity(IntPtr h,out uint a);';`;
+  const win32 = `Add-Type -Name W -Namespace N -MemberDefinition '[DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string c,string t);[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h,int n);[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);[DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr h,uint m,IntPtr w,IntPtr l);[DllImport("user32.dll")] public static extern bool GetWindowDisplayAffinity(IntPtr h,out uint a);';`;
   const main = `(Get-Process -Id ${app.pid}).MainWindowHandle`;
   check(powershell(`${win32} $a=0; [void][N.W]::GetWindowDisplayAffinity(${main},[ref]$a); $a`) === "17", "la ventana queda excluida de las capturas");
   powershell(`${win32} $h=${main}; [void][N.W]::ShowWindow($h,6); Start-Sleep -Milliseconds 900; [void][N.W]::ShowWindow($h,9)`);
@@ -369,13 +375,43 @@ try {
   await click("Bloquear"); await until("document.querySelector('.lockscreen')"); await sleep(200);
   check(!(await run("return !!document.querySelector('.hello')")), "desactivado, vuelve a pedir la contraseña");
 
+  console.log("Iconos ocultos");
+  const handle = powershell(main), visible = () => powershell(`${win32} [N.W]::IsWindowVisible([IntPtr]${handle})`) === "True";
+  // Abrir el programa otra vez hace lo mismo que pulsar el icono.
+  const reopen = () => execFileSync(exe, { env: { ...process.env, PASSGESTOR_E2E_FOLDER: folder }, stdio: "ignore", timeout: 10_000 });
+  const close = () => powershell(`${win32} [void][N.W]::SendMessageW([IntPtr]${handle},0x10,[IntPtr]0,[IntPtr]0)`);
+  const SECOND = `${PASSWORD}-hello`;
+  await fill("password", SECOND); await click("Desbloquear"); await until("document.querySelector('.vault')");
+  await click("Ajustes"); await until("document.querySelector('[name=tray]')");
+  check(!(await run("return document.querySelector('[name=tray]').checked")), "los iconos ocultos vienen desactivados");
+  await run("document.querySelector('[name=tray]').click()"); await until("document.querySelector('[name=tray]').checked");
+  await has("junto al reloj"); await run("document.querySelector('[name=tray]').scrollIntoView({block:'center'})"); await shot("25-iconos-ocultos");
+  close(); await sleep(800);
+  check(app.exitCode === null && !visible(), "cerrar la ventana la oculta sin salir");
+  await has("Se bloqueó al ocultar");
+  check(!readdirSync(folder).includes("Prueba.vault.lock"), "al ocultarla se bloquea, si así está configurado");
+  reopen(); await sleep(500);
+  check(visible(), "se vuelve a abrir la misma ventana");
+  await fill("password", SECOND); await click("Desbloquear"); await until("document.querySelector('.vault')");
+  await click("Ajustes"); await until("document.querySelector('[name=tray]')");
+  await run("[...document.querySelectorAll('.check')].find(c=>c.innerText.startsWith('Bloquear al minimizar')).querySelector('input').click()"); await has("sigue abierta hasta que pase");
+  close(); await sleep(800); reopen(); await sleep(500);
+  check(visible() && (await run("return !!document.querySelector('.vault')")), "con el bloqueo al ocultar desactivado, sigue abierta");
+  await enable(SECOND); await has("Activado en este equipo");
+  await click("Bloquear"); await until("document.querySelector('.hello')"); await sleep(300);
+  close(); await sleep(500); reopen(); await until("document.querySelector('.vault')", "Hello al abrir desde el icono");
+  check(true, "al abrirla desde el icono, ofrece Windows Hello directamente");
+  await click("Ajustes"); await until("document.querySelector('[name=tray]')"); await has("Activado en este equipo"); await click("Desactivar Windows Hello"); await has("Activar Windows Hello");
+  await run("document.querySelector('[name=tray]').click()"); await until("!document.querySelector('[name=tray]').checked");
+  await click("Bloquear"); await until("document.querySelector('.lockscreen')");
+
   console.log("Recuperación y portapapeles");
   await click("He olvidado la contraseña"); await until("document.querySelector('[name=key]')");
   await fill("key", renewed.toLowerCase()); await fill("password", `${PASSWORD}-2`); await fill("password2", `${PASSWORD}-2`);
   await click("Recuperar bóveda"); await has("Guarda tu clave de recuperación");
   check((await run("return document.querySelector('.recovery').innerText.trim()")) !== renewed, "recuperar emite una clave nueva");
   await run("document.querySelector('dialog input').click()"); await sleep(50); await click("Continuar"); await until("document.querySelector('.vault')");
-  await click("Importada"); await has("leo");
+  await has("Importada"); await click("Importada"); await has("leo");
   await run("[...document.querySelectorAll('.row')].find(r=>r.innerText.startsWith('Contraseña')).querySelector('[aria-label=Copiar]').click()");
   await sleep(300); check(clipboard() === "clave-importada", "copia una contraseña importada");
   await sleep(20_500); check(clipboard() === "", "el portapapeles se borra a los 20 s");

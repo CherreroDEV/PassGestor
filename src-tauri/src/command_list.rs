@@ -3,6 +3,7 @@
 const COMMANDS: &[&str] = &[
     "app_status",
     "theme_set",
+    "tray_set",
     "session_touch",
     "vault_list_recent",
     "vault_forget_recent",

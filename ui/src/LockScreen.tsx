@@ -1,3 +1,4 @@
+import { listen } from "@tauri-apps/api/event";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { api, type HelloStatus, type Status, type VaultRef } from "./ipc";
 import { Check, Dial, Icon, Input, NewPassword, Problem, RecoveryKey, take, takeNew, useAction } from "./ui";
@@ -9,6 +10,7 @@ const REASONS = {
   manual: "",
   idle: "Se bloqueó por inactividad.",
   minimized: "Se bloqueó al minimizar la ventana.",
+  hidden: "Se bloqueó al ocultar la ventana.",
   system: "Se bloqueó junto con Windows.",
 };
 
@@ -52,6 +54,14 @@ export function LockScreen(props: { status: Status; onOpen: (older: boolean) => 
     }, () => {});
     return () => { current = false; };
   }, [vault?.ref]);
+
+  // Al abrirla desde los iconos ocultos sí hay alguien delante: se ofrece directamente.
+  const ready = mode === "unlock" && !busy && vault && hello?.available && hello.enabled && !hello.expired ? vault.ref : null;
+  useEffect(() => {
+    if (!ready) return;
+    const stop = listen("window-opened", () => void withHello(ready));
+    return () => void stop.then((s) => s());
+  }, [ready]);
 
   const change = (next: Mode) => { setError(""); setDone(""); setMode(next); };
   const openOther = () => run(async () => {

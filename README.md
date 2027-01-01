@@ -30,7 +30,8 @@ Además:
 - **Copia como `VARIABLE=secreto`** para archivos de entorno.
 - **Portapapeles protegido:** se borra solo y queda fuera del historial y de la nube de Windows.
 - **Desbloqueo con Windows Hello** opcional: huella, cara o PIN. Viene desactivado.
-- **Bloqueo automático** por inactividad, al minimizar, al bloquear Windows y al suspender.
+- **Acceso rápido** opcional desde los iconos ocultos, junto al reloj: al cerrar la ventana, el programa sigue a un clic.
+- **Bloqueo automático** por inactividad, al minimizar u ocultar, al bloquear Windows y al suspender.
 - **Importación** desde KeePass, KeePassXC y Bitwarden, y copias de seguridad cifradas automáticas.
 
 ## Instalación
@@ -50,13 +51,13 @@ La aplicación ocupa unos 8 MB. Los instaladores incluyen el instalador sin cone
 Los binarios **no están firmados**, porque un certificado de firma de código tiene un coste anual. Windows mostrará «Windows protegió su PC» y «Editor desconocido». Es lo esperable, pero el aviso no distingue un archivo legítimo de uno falsificado, así que comprueba la descarga antes de continuar:
 
 ```powershell
-Get-FileHash .\PassGestor_0.2.1_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\PassGestor_0.3.0_x64-setup.exe -Algorithm SHA256
 ```
 
 El resultado debe coincidir con la línea correspondiente de `SHA256SUMS.txt`. Con [GitHub CLI](https://cli.github.com) puedes comprobar también que el archivo se compiló en este repositorio:
 
 ```powershell
-gh attestation verify .\PassGestor_0.2.1_x64-setup.exe --repo CherreroDEV/PassGestor
+gh attestation verify .\PassGestor_0.3.0_x64-setup.exe --repo CherreroDEV/PassGestor
 ```
 
 Si no coincide, no lo ejecutes. Si prefieres no fiarte de binarios ajenos, [compílalo tú](#compilar-desde-el-código).
@@ -69,6 +70,7 @@ Puedes abrir la bóveda con tu huella, tu cara o tu PIN de Windows en lugar de e
 - No es una simple pregunta de sí o no: la clave de la bóveda se guarda cifrada con una clave de Windows Hello que hay que desbloquear para poder usarla.
 - **Es más cómodo, pero algo menos seguro.** Quien pueda pasar Windows Hello en ese equipo, por ejemplo sabiendo tu PIN, podrá abrir la bóveda.
 - Cambiar la contraseña maestra lo desactiva.
+- Combina bien con **Ajustes → Acceso rápido**: al abrir la ventana desde los iconos ocultos, lo ofrece directamente.
 
 ## Copiar o mover tu bóveda
 
@@ -192,7 +194,7 @@ pwsh tools/check-network.ps1 target\release\passgestor.exe
 |---|---|
 | `crates/vault-core` | Formato, cifrado, generador, TOTP y auditoría. Sin `unsafe` ni dependencias de Windows |
 | `crates/os-guard` | Portapapeles, memoria y eventos de Windows. El único código propio con `unsafe` |
-| `src-tauri` | Ventana, permisos y los 45 comandos que puede usar la interfaz |
+| `src-tauri` | Ventana, permisos y los 46 comandos que puede usar la interfaz |
 | `ui` | Interfaz en React y TypeScript |
 | `tools` | Verificador, pruebas y publicación |
 

@@ -8,6 +8,7 @@ mod hello;
 mod lifecycle;
 mod settings;
 mod state;
+mod tray;
 mod window;
 
 use commands::*;
@@ -26,15 +27,11 @@ fn main() {
     }
 
     let app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.set_focus();
-            }
-        }))
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| tray::show_window(app)))
         .invoke_handler(tauri::generate_handler![
             app_status,
             theme_set,
+            tray_set,
             session_touch,
             vault_list_recent,
             vault_forget_recent,
@@ -84,6 +81,10 @@ fn main() {
             app.manage(state::App::new(settings::Store::load(&folder), hello::Devices::load(&folder)));
             window::create(app.handle(), &folder)?;
             lifecycle::start(app.handle())?;
+            // Sin icono, la aplicacion funciona igual: cerrar la ventana vuelve a salir.
+            if state::lock(&app.state::<state::App>().store).tray() {
+                let _ = tray::create(app.handle());
+            }
             Ok(())
         })
         .build(tauri::generate_context!())

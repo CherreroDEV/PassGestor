@@ -15,6 +15,7 @@ pub struct Failure {
 impl Failure {
     pub const LOCKED: Self = Self { code: "locked", detail: None };
     pub const CLIPBOARD: Self = Self { code: "clipboard", detail: None };
+    pub const TRAY: Self = Self { code: "tray", detail: None };
     pub const HELLO_CANCELED: Self = Self { code: "hello_canceled", detail: None };
     pub const HELLO_UNAVAILABLE: Self = Self { code: "hello_unavailable", detail: None };
     pub const HELLO_EXPIRED: Self = Self { code: "hello_expired", detail: None };

@@ -2,7 +2,7 @@ use super::Reply;
 use crate::lifecycle::{self, Reason};
 use crate::settings::{self, Theme};
 use crate::state::{App, lock};
-use crate::{dialogs, dto::Failure};
+use crate::{dialogs, dto::Failure, tray};
 use secrecy::SecretString;
 use serde::Serialize;
 use std::path::Path;
@@ -20,6 +20,7 @@ pub struct Status {
     lock_reason: Option<Reason>,
     portable: bool,
     theme: Theme,
+    tray: bool,
     version: &'static str,
 }
 
@@ -57,6 +58,11 @@ pub(super) fn apply_security(window: &WebviewWindow, security: Security) {
 
 #[tauri::command]
 pub fn app_status(app: State<'_, App>) -> Status {
+    // Una sola toma del cerrojo: dos en la misma expresion se esperarian entre si.
+    let (theme, tray) = {
+        let store = lock(&app.store);
+        (store.theme(), store.tray())
+    };
     let vault = app.vault();
     let session = vault.session().ok();
     Status {
@@ -65,7 +71,8 @@ pub fn app_status(app: State<'_, App>) -> Status {
         has_recovery: session.is_some_and(Session::has_recovery),
         lock_reason: vault.last_lock,
         portable: settings::portable_folder().is_some(),
-        theme: lock(&app.store).theme(),
+        theme,
+        tray,
         version: env!("CARGO_PKG_VERSION"),
     }
 }
@@ -73,6 +80,14 @@ pub fn app_status(app: State<'_, App>) -> Status {
 #[tauri::command]
 pub fn theme_set(app: State<'_, App>, theme: Theme) {
     lock(&app.store).set_theme(theme);
+}
+
+/// Solo se recuerda si el icono se ha podido crear.
+#[tauri::command(async)]
+pub fn tray_set(handle: AppHandle, app: State<'_, App>, enabled: bool) -> Reply<()> {
+    tray::set_enabled(&handle, enabled).map_err(|_| Failure::TRAY)?;
+    lock(&app.store).set_tray(enabled);
+    Ok(())
 }
 
 /// Actividad real del usuario. No desbloquea ni revela nada.

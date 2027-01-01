@@ -13,6 +13,7 @@ pub enum Reason {
     Manual,
     Idle,
     Minimized,
+    Hidden,
     System,
 }
 
@@ -28,6 +29,18 @@ pub fn lock(app: &AppHandle, reason: Reason) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.reload();
     }
+}
+
+/// Bloquea si la boveda tiene activado hacerlo al minimizar u ocultar. En otro
+/// hilo: un guardado en curso no debe congelar la ventana.
+pub fn lock_if_configured(app: &AppHandle, reason: Reason) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let enabled = app.state::<App>().vault().session().is_ok_and(|s| s.payload().security.lock_on_minimize);
+        if enabled {
+            lock(&app, reason);
+        }
+    });
 }
 
 pub fn shut_down(app: &AppHandle, reason: Reason) {
@@ -52,18 +65,14 @@ pub fn start(app: &AppHandle) -> std::io::Result<()> {
 
     if let Some(window) = app.get_webview_window("main") {
         let handle = app.clone();
-        window.clone().on_window_event(move |event| {
-            if matches!(event, WindowEvent::Resized(_)) && window.is_minimized().unwrap_or(false) {
-                // En otro hilo: un guardado en curso no debe congelar la ventana.
-                let handle = handle.clone();
-                std::thread::spawn(move || {
-                    let enabled =
-                        handle.state::<App>().vault().session().is_ok_and(|s| s.payload().security.lock_on_minimize);
-                    if enabled {
-                        lock(&handle, Reason::Minimized);
-                    }
-                });
+        window.clone().on_window_event(move |event| match event {
+            WindowEvent::Resized(_) if window.is_minimized().unwrap_or(false) => {
+                lock_if_configured(&handle, Reason::Minimized);
             }
+            WindowEvent::CloseRequested { api, .. } if crate::tray::hide_instead_of_closing(&handle) => {
+                api.prevent_close();
+            }
+            _ => {}
         });
     }
     Ok(())
