@@ -2,6 +2,8 @@
 #[cfg(windows)]
 pub mod clipboard;
 mod fs_replace;
+#[cfg(windows)]
+pub mod hello;
 mod memory;
 #[cfg(windows)]
 mod process;

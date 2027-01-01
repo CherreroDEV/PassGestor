@@ -87,6 +87,9 @@ input[type="checkbox"] { width: 17px; height: 17px; flex: none; margin: 0; }
 .links button { background: none; border: 0; padding: 3px 0; color: var(--soft); white-space: normal; text-align: start; }
 .links button:hover { color: var(--ink); text-decoration: underline; }
 
+button.hello { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 11px 14px; border-color: var(--brass); }
+button.hello .icon { width: 22px; height: 22px; color: var(--brass); }
+
 /* Bóveda */
 .vault { height: 100%; display: grid; grid-template-columns: 210px minmax(230px, 300px) minmax(0, 1fr); }
 .rail { display: flex; flex-direction: column; gap: 2px; padding: 16px 10px; overflow-y: auto; }

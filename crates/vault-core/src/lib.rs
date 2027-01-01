@@ -20,7 +20,7 @@ pub mod strength;
 pub mod totp;
 mod vault;
 
-pub use crypto::KdfParams;
+pub use crypto::{DeviceWrap, KdfParams};
 pub use error::{Error, Result};
 pub use secret::{Key32, RecoveryKey, Secret};
 pub use vault::{Session, restore_backup};

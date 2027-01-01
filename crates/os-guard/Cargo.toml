@@ -27,7 +27,16 @@ windows-sys = { version = "=0.101.0", features = [
     "Win32_System_Memory",
     "Win32_System_Power",
     "Win32_System_RemoteDesktop",
+    "Win32_System_TpmBaseServices",
     "Win32_UI_WindowsAndMessaging",
+] }
+# WinRT, que windows-sys no cubre. Misma version que usa Tauri.
+windows = { version = "=0.62.2", default-features = false, features = [
+    "std",
+    "Foundation",
+    "Security_Credentials",
+    "Security_Cryptography",
+    "Storage_Streams",
 ] }
 
 [dev-dependencies]

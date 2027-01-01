@@ -1,4 +1,5 @@
 #![allow(clippy::unwrap_used)]
+mod device;
 mod entry_types;
 mod features;
 mod file_format;

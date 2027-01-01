@@ -1,6 +1,7 @@
 //! Estado del backend: el unico lugar donde vive una boveda abierta.
 use crate::clipboard::Clipboard;
 use crate::dto::Failure;
+use crate::hello::{self, Devices};
 use crate::lifecycle::Reason;
 use crate::settings::Store;
 use os_guard::{LockedRegion, NativeFs};
@@ -21,6 +22,7 @@ pub struct App {
     pub fs: Arc<NativeFs>,
     pub clipboard: Clipboard,
     pub store: Mutex<Store>,
+    pub hello: Mutex<Devices>,
     vault: Mutex<Vault>,
     activity: Mutex<Instant>,
 }
@@ -77,11 +79,12 @@ impl Vault {
 }
 
 impl App {
-    pub fn new(store: Store) -> Self {
+    pub fn new(store: Store, devices: Devices) -> Self {
         Self {
             fs: Arc::new(NativeFs),
             clipboard: Clipboard::default(),
             store: Mutex::new(store),
+            hello: Mutex::new(devices),
             vault: Mutex::default(),
             activity: Mutex::new(Instant::now()),
         }
@@ -89,6 +92,12 @@ impl App {
 
     pub fn vault(&self) -> MutexGuard<'_, Vault> {
         lock(&self.vault)
+    }
+
+    /// Retira Windows Hello de una boveda y borra su clave. Devuelve si estaba activo.
+    pub fn revoke_hello(&self, vault_id: [u8; 16]) -> bool {
+        let name = lock(&self.hello).remove(vault_id);
+        name.inspect(|n| hello::backend::delete(n)).is_some()
     }
 
     pub fn touch(&self) {
@@ -161,7 +170,7 @@ mod tests {
 
     fn app() -> (tempfile::TempDir, App) {
         let dir = tempfile::tempdir().expect("dir");
-        let app = App::new(Store::load(dir.path()));
+        let app = App::new(Store::load(dir.path()), Devices::load(dir.path()));
         (dir, app)
     }
 

@@ -33,6 +33,8 @@ pub struct VaultRef {
 #[serde(rename_all = "camelCase")]
 pub struct NewKey {
     recovery_key: Option<Secret>,
+    /// Windows Hello estaba activo y ha dejado de servir: la clave ha rotado.
+    hello_revoked: bool,
 }
 
 #[derive(Serialize)]
@@ -44,12 +46,12 @@ fn display_name(path: &Path) -> String {
     path.file_stem().unwrap_or_default().to_string_lossy().into_owned()
 }
 
-fn new_key(key: Option<RecoveryKey>) -> NewKey {
-    NewKey { recovery_key: key.map(|k| k.to_text()) }
+fn new_key(key: Option<RecoveryKey>, hello_revoked: bool) -> NewKey {
+    NewKey { recovery_key: key.map(|k| k.to_text()), hello_revoked }
 }
 
 /// Aplica a la ventana los ajustes guardados en la boveda.
-fn apply_security(window: &WebviewWindow, security: Security) {
+pub(super) fn apply_security(window: &WebviewWindow, security: Security) {
     let _ = window.set_content_protected(security.block_capture);
 }
 
@@ -85,8 +87,12 @@ pub fn vault_list_recent(app: State<'_, App>) -> Vec<VaultRef> {
     store.recent().iter().map(|r| VaultRef { r#ref: r.id.clone(), name: display_name(&r.path) }).collect()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn vault_forget_recent(app: State<'_, App>, reference: &str) {
+    let vault_id = lock(&app.store).recent().iter().find(|r| r.id == reference).map(|r| r.vault_id);
+    if let Some(id) = vault_id {
+        app.revoke_hello(id);
+    }
     lock(&app.store).forget(reference);
 }
 
@@ -124,7 +130,7 @@ pub fn vault_create(
     let (key, _) =
         app.install(|| Session::create(app.fs.clone(), &path, &name, &password, KdfParams::default(), with_recovery))?;
     apply_security(&window, Security::default());
-    Ok(new_key(key))
+    Ok(new_key(key, false))
 }
 
 #[tauri::command(async)]
@@ -140,6 +146,9 @@ pub fn vault_unlock(
         let security = s.payload().security;
         Ok((s, security))
     })?;
+    if let Ok(s) = app.vault().session() {
+        lock(&app.hello).password_used(s.vault_id(), super::now());
+    }
     apply_security(&window, security);
     Ok(older)
 }
@@ -160,7 +169,9 @@ pub fn vault_recover(
         Ok((s, (security, next)))
     })?;
     apply_security(&window, security);
-    Ok(new_key(Some(next)))
+    let vault_id = app.vault().session()?.vault_id();
+    let revoked = app.revoke_hello(vault_id);
+    Ok(new_key(Some(next), revoked))
 }
 
 #[tauri::command(async)]
@@ -170,12 +181,19 @@ pub fn vault_lock(handle: AppHandle) {
 
 #[tauri::command(async)]
 pub fn vault_change_password(app: State<'_, App>, current: SecretString, next: SecretString) -> Reply<NewKey> {
-    app.vault().with_session(|s| s.change_password(&current, &next)).map(new_key)
+    let (key, vault_id) =
+        app.vault().with_session(|s| s.change_password(&current, &next).map(|key| (key, s.vault_id())))?;
+    Ok(new_key(key, app.revoke_hello(vault_id)))
 }
 
 #[tauri::command(async)]
 pub fn vault_set_recovery(app: State<'_, App>, password: SecretString, enabled: bool) -> Reply<NewKey> {
-    app.vault().with_session(|s| s.set_recovery(&password, enabled)).map(new_key)
+    let (key, rotated) = app.vault().with_session(|s| {
+        // Solo la primera activacion conserva la clave de cifrado.
+        let rotated = (!enabled || s.has_recovery()).then(|| s.vault_id());
+        s.set_recovery(&password, enabled).map(|key| (key, rotated))
+    })?;
+    Ok(new_key(key, rotated.is_some_and(|id| app.revoke_hello(id))))
 }
 
 #[tauri::command(async)]

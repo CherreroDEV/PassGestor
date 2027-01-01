@@ -1,11 +1,13 @@
 import { type FormEvent, useEffect, useState } from "react";
-import { api, type Preview, type Security, type Status, type Theme } from "./ipc";
+import { api, type HelloStatus, type Preview, type Security, type Status, type Theme } from "./ipc";
 import { Check, Dialog, Input, NewPassword, Problem, RecoveryKey, take, takeNew, useAction } from "./ui";
 import type { Shared } from "./Vault";
 
-type Task = "password" | "recovery" | "revoke" | "kdf" | "purge" | "export";
+type Task = "hello" | "password" | "recovery" | "revoke" | "kdf" | "purge" | "export";
 const FORMATS: Record<string, string> = { BitwardenJson: "Bitwarden (JSON)", BitwardenCsv: "Bitwarden (CSV)", KeePassCsv: "KeePass (CSV)" };
+const DAYS: [number, string][] = [[1, "1 día"], [7, "7 días"], [14, "14 días"], [30, "30 días"], [90, "90 días"]];
 const TITLES: Record<Task, string> = {
+  hello: "Activar Windows Hello",
   password: "Cambiar la contraseña maestra",
   recovery: "Crear una clave de recuperación",
   revoke: "Revocar la clave de recuperación",
@@ -16,6 +18,7 @@ const TITLES: Record<Task, string> = {
 
 export function Settings({ status, refresh, notify, copied }: Shared & { status: Status; refresh: () => Promise<void> }) {
   const [security, setSecurity] = useState<Security | null>(null);
+  const [hello, setHello] = useState<HelloStatus | null>(null);
   const [task, setTask] = useState<Task | null>(null);
   const [key, setKey] = useState<string | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -23,7 +26,7 @@ export function Settings({ status, refresh, notify, copied }: Shared & { status:
   const [offerPurge, setOfferPurge] = useState(false);
   const page = useAction();
   const dialog = useAction();
-  useEffect(() => void page.run(async () => setSecurity(await api.settings())), [page.run]);
+  useEffect(() => void page.run(async () => { setSecurity(await api.settings()); setHello(await api.hello(null)); }), [page.run]);
 
   const save = (next: Security) => page.run(async () => {
     await api.updateSettings(next);
@@ -41,10 +44,15 @@ export function Settings({ status, refresh, notify, copied }: Shared & { status:
         const made = await api.changePassword(current, takeNew(form, "next"));
         setKey(made.recoveryKey);
         setOfferPurge(true);
-        notify("Contraseña maestra cambiada.");
+        notify(made.helloRevoked ? "Contraseña maestra cambiada. Windows Hello se ha desactivado: actívalo otra vez si quieres." : "Contraseña maestra cambiada.");
       } else if (task === "recovery" || task === "revoke") {
-        setKey((await api.setRecovery(current, task === "recovery")).recoveryKey);
-        if (task === "revoke") notify("Clave de recuperación revocada.");
+        const made = await api.setRecovery(current, task === "recovery");
+        setKey(made.recoveryKey);
+        const revoked = task === "revoke" ? "Clave de recuperación revocada." : "";
+        if (revoked || made.helloRevoked) notify(`${revoked} ${made.helloRevoked ? "Windows Hello se ha desactivado: actívalo otra vez si quieres." : ""}`.trim());
+      } else if (task === "hello") {
+        await api.helloEnable(current, Number(new FormData(form).get("days")));
+        notify("Windows Hello activado en este equipo.");
       } else if (task === "kdf") {
         await api.upgradeKdf(current, Number(new FormData(form).get("memory")), 3);
         notify("Derivación de clave actualizada.");
@@ -55,6 +63,7 @@ export function Settings({ status, refresh, notify, copied }: Shared & { status:
         if (name) notify(`Exportada como «${name}».`);
       }
       setTask(null);
+      setHello(await api.hello(null));
       await refresh();
     });
   };
@@ -76,6 +85,23 @@ export function Settings({ status, refresh, notify, copied }: Shared & { status:
         <Check label="Bloquear al minimizar" checked={security.lock_on_minimize} onChange={(e) => save({ ...security, lock_on_minimize: e.target.checked })} />
         <Check label="Ocultar la ventana en capturas y pantalla compartida" checked={security.block_capture} onChange={(e) => save({ ...security, block_capture: e.target.checked })} />
         <p className="hint">Al bloquear o suspender Windows, la bóveda se bloquea siempre.</p>
+      </section>
+      <section>
+        <h2>Windows Hello</h2>
+        {hello && !hello.available && !hello.enabled && <p className="hint">No disponible: hace falta un equipo con TPM 2.0 y tener configurada la huella, la cara o el PIN en los ajustes de Windows.</p>}
+        {hello && hello.available && !hello.enabled && (
+          <>
+            <p>Abre la bóveda con tu huella, tu cara o tu PIN de Windows, solo en este equipo. La contraseña maestra seguirá funcionando.</p>
+            <div className="stack"><button type="button" onClick={() => begin("hello")}>{TITLES.hello}</button></div>
+          </>
+        )}
+        {hello?.enabled && (
+          <>
+            <p>Activado en este equipo.</p>
+            <label className="pick">Pedir la contraseña maestra cada <select name="hello-days" value={hello.maxDays} onChange={(e) => { const maxDays = Number(e.target.value); void page.run(async () => { await api.helloDays(maxDays); setHello({ ...hello, maxDays }); }); }}>{DAYS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+            <div className="stack"><button type="button" onClick={() => page.run(async () => { await api.helloDisable(); setHello(await api.hello(null)); notify("Windows Hello desactivado."); })}>Desactivar Windows Hello</button></div>
+          </>
+        )}
       </section>
       <section>
         <h2>Acceso a la bóveda</h2>
@@ -102,6 +128,7 @@ export function Settings({ status, refresh, notify, copied }: Shared & { status:
       {task && (
         <Dialog title={task === "recovery" && status.hasRecovery ? "Renovar la clave de recuperación" : TITLES[task]} onClose={() => setTask(null)}>
           <form onSubmit={submit}>
+            {task === "hello" && <p>Quien pueda pasar Windows Hello en este equipo, por ejemplo sabiendo tu PIN, podrá abrir la bóveda. Windows te pedirá confirmarlo dos veces.</p>}
             {task === "password" && <p>La bóveda se cifra de nuevo con otra clave.{status.hasRecovery && " Recibirás también una clave de recuperación nueva."}</p>}
             {task === "recovery" && status.hasRecovery && <p>La clave anterior dejará de servir.</p>}
             {task === "revoke" && <p>Si después olvidas la contraseña maestra, no habrá forma de abrir la bóveda.</p>}
@@ -110,6 +137,13 @@ export function Settings({ status, refresh, notify, copied }: Shared & { status:
             <Input label="Contraseña maestra actual" name="current" type="password" required autoFocus />
             {task === "password" && <NewPassword name="next" label="Contraseña maestra nueva" />}
             {task === "export" && <NewPassword name="next" label="Contraseña de la copia" />}
+            {task === "hello" && (
+              <div className="field">
+                <label htmlFor="days">Pedir la contraseña maestra cada</label>
+                <select id="days" name="days" defaultValue={14}>{DAYS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+                <p className="hint">Escribirla de vez en cuando evita que la olvides.</p>
+              </div>
+            )}
             {task === "kdf" && (
               <div className="field">
                 <label htmlFor="memory">Memoria por intento</label>
@@ -121,7 +155,7 @@ export function Settings({ status, refresh, notify, copied }: Shared & { status:
             <div className="actions">
               <button type="button" onClick={() => setTask(null)}>Cancelar</button>
               <button className={task === "purge" || task === "revoke" ? "danger" : "primary"} disabled={dialog.busy}>
-                {dialog.busy ? "Un momento…" : { password: "Cambiar contraseña", recovery: "Crear clave", revoke: "Revocar clave", kdf: "Aplicar", purge: "Eliminar copias", export: "Elegir destino" }[task]}
+                {dialog.busy ? "Un momento…" : { hello: "Activar", password: "Cambiar contraseña", recovery: "Crear clave", revoke: "Revocar clave", kdf: "Aplicar", purge: "Eliminar copias", export: "Elegir destino" }[task]}
               </button>
             </div>
           </form>

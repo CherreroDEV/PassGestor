@@ -1,10 +1,12 @@
 //! Comandos IPC. Los que derivan claves, escriben o abren dialogos se ejecutan
 //! fuera del hilo principal (`async`).
 mod entries;
+mod hello;
 mod tools;
 mod vaults;
 
 pub use entries::*;
+pub use hello::*;
 pub use tools::*;
 pub use vaults::*;
 

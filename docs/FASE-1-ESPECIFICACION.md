@@ -356,6 +356,10 @@ Reglas:
 | `vault_unlock` | `ref, password` | `bool`: más antigua que la última vista | bloqueada |
 | `vault_recover` | `ref, recoveryKey, newPassword` | `{ recoveryKey }` | bloqueada |
 | `vault_lock` | — | — | abierta |
+| `hello_status` | `ref?` | `{ available, enabled, expired, maxDays }` | cualquiera |
+| `hello_enable` | `password, maxDays` | — | abierta |
+| `hello_disable` / `hello_set_days` | — / `maxDays` | — | abierta |
+| `hello_unlock` | `ref` | `bool`: más antigua que la última vista | bloqueada |
 | `vault_change_password` | `current, next` | `{ recoveryKey? }` | abierta |
 | `vault_set_recovery` | `password, enabled` | `{ recoveryKey? }` | abierta |
 | `vault_upgrade_kdf` | `password, memoryMib, passes` | — | abierta |
@@ -397,6 +401,25 @@ Límites: inactividad de 30 s a 60 min (defecto 5 min), portapapeles de 5 a 120 
 - En la interfaz: inputs de contraseña no controlados, leídos una vez y vaciados al enviar; los valores revelados viven en el componente visible y se descartan a los 30 s o al desmontarse.
 - **Residuo aceptado (D3):** WebView2, el IPC JSON y `serde_json` pueden conservar copias hasta que su memoria se reutilice. Recargar al bloquear reduce la ventana; no garantiza el borrado.
 
+#### Windows Hello (opcional)
+
+Desactivado por defecto. **No modifica el formato `.vault`**: la DEK envuelta para el equipo se guarda en `hello.json`, junto a las preferencias.
+
+```text
+firma  = RSA-2048 PKCS#1 v1.5 con SHA-256 (clave de Windows Hello, reto)   reto: 32 bytes aleatorios
+clave  = HKDF-SHA256(salt = "PassGestor/v1/device-key", ikm = firma, info = vault_id)
+AAD    = ctx("PassGestor/v1/device") ‖ vault_id
+envoltura = XChaCha20-Poly1305(clave, nonce aleatorio, AAD, DEK)
+```
+
+La firma PKCS#1 v1.5 es determinista, por lo que el mismo reto reproduce la misma clave. Un simple `UserConsentVerifier`, que solo responde sí o no, se descartó: bastaría con alterar el programa para saltárselo.
+
+- **Requiere TPM 2.0.** Sin él, Windows protegería la clave solo con el PIN, que se podría averiguar probando combinaciones sobre una copia del disco. Se comprueba que el equipo tiene TPM; no se atestigua que esa clave concreta resida en él, porque la atestación puede requerir conexión.
+- **Activarlo exige la contraseña maestra**, y cancelar no deja ningún registro ni clave.
+- **Cualquier rotación de la DEK lo revoca:** cambiar la contraseña maestra, renovar o revocar la clave de recuperación, o abrir con ella. También se borra la clave de Windows.
+- **Caducidad:** pasados entre 1 y 90 días (14 por defecto) sin usar la contraseña maestra, se exige. Un reloj atrasado cuenta como caducado. Es una política de la aplicación, no una garantía criptográfica.
+- Se ofrece automáticamente solo al arrancar; tras un bloqueo hay que pulsar el botón, porque puede no haber nadie delante.
+
 ### 4.6 Endurecimiento de WebView2
 
 CSP de producción, más estricta que la pedida porque parte de `'none'`:
@@ -431,7 +454,7 @@ Los argumentos son *best-effort*: Microsoft no garantiza su estabilidad. La prue
 - **Instancia única** mediante el plugin oficial.
 - **Instalación:** NSIS por usuario, sin administrador, y MSI. `webviewInstallMode: offlineInstaller`, que añade unos 127 MB y evita descargas al instalar.
 - **Portable:** `.exe` con un marcador `portable.flag` junto a él; la configuración se guarda en esa carpeta. Requiere WebView2 en el equipo, incluido en Windows 11.
-- **Configuración en claro:** solo tema, rutas recientes y última `revision` por bóveda. Delata la existencia y ubicación de las bóvedas; se puede vaciar.
+- **Configuración en claro:** solo tema, rutas recientes y última `revision` por bóveda. Delata la existencia y ubicación de las bóvedas; se puede vaciar. Si se activa Windows Hello, se añade `hello.json`, cuya única parte sensible está cifrada.
 
 ## 5. Dependencias
 
@@ -447,6 +470,7 @@ Versiones estables comprobadas el 2027-01-01 en crates.io y npm. Se fijan con lo
 | `rand_core` | 0.10.1 | — | Traits `TryRng`/`TryCryptoRng`; permite un RNG determinista **solo en tests** |
 | `zeroize` | 1.9.2 | `derive` | Borrado que el compilador no elimina |
 | `secrecy` | 0.10.3 | `serde` | Acceso explícito a secretos y `Debug` censurado |
+| `hkdf` | 0.13.0 | — | Clave de equipo para Windows Hello |
 | `hmac` / `sha1` / `sha2` | 0.13.0 / 0.11.0 / 0.11.3 | `zeroize` | TOTP. SHA-1 solo por compatibilidad con RFC 6238 |
 | `subtle` | 2.6.1 | — | Comparaciones en tiempo constante |
 | `data-encoding` | 2.12.0 | `alloc` | Base32 de TOTP y Crockford, hexadecimal |

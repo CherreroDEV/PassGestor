@@ -6,6 +6,7 @@ use crate::{Error, Key32, Result};
 use argon2::{Algorithm, Argon2, Block, Params, Version};
 use chacha20poly1305::aead::{AeadInOut, KeyInit};
 use chacha20poly1305::{Tag, XChaCha20Poly1305, XNonce};
+use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,6 +136,65 @@ pub(crate) fn unwrap_dek(vault_id: &[u8; 16], slot: &Slot, secret: &[u8]) -> Res
             &tag_from(tag)?,
         )
         .map_err(|_| Error::UnlockFailed)?;
+    Ok(dek)
+}
+
+/// DEK envuelta con una clave propia de un equipo. Vive fuera de la boveda: no
+/// forma parte del formato `.vault` ni sirve sin el secreto de ese equipo.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceWrap {
+    pub vault_id: [u8; 16],
+    nonce: [u8; 24],
+    wrapped: [u8; 32],
+    tag: [u8; TAG_LEN],
+}
+
+/// El secreto del equipo (una firma RSA) tiene entropia de sobra pero no es una
+/// clave uniforme: HKDF la extrae. No hace falta Argon2id.
+fn device_key(secret: &[u8], vault_id: &[u8; 16]) -> Result<Key32> {
+    if secret.len() < 32 {
+        return Err(Error::Crypto);
+    }
+    let mut key = Key32::zeroed();
+    hkdf::Hkdf::<sha2::Sha256>::new(Some(b"PassGestor/v1/device-key"), secret)
+        .expand(vault_id, key.bytes_mut())
+        .map_err(|_| Error::Crypto)?;
+    Ok(key)
+}
+
+fn device_aad(vault_id: &[u8; 16]) -> [u8; 40] {
+    let mut aad = [0; 40];
+    aad[..24].copy_from_slice(&context("PassGestor/v1/device"));
+    aad[24..].copy_from_slice(vault_id);
+    aad
+}
+
+pub(crate) fn wrap_for_device(
+    rng: &mut dyn Entropy,
+    vault_id: &[u8; 16],
+    secret: &[u8],
+    dek: &Key32,
+) -> Result<DeviceWrap> {
+    let nonce = rng::array(rng)?;
+    let mut buf = Key32::zeroed();
+    buf.bytes_mut().copy_from_slice(dek.bytes());
+    let tag = cipher(&device_key(secret, vault_id)?)
+        .encrypt_inout_detached(&XNonce::from(nonce), &device_aad(vault_id), buf.bytes_mut().as_mut_slice().into())
+        .map_err(|_| Error::Crypto)?;
+    Ok(DeviceWrap { vault_id: *vault_id, nonce, wrapped: *buf.bytes(), tag: tag.into() })
+}
+
+pub(crate) fn unwrap_for_device(wrap: &DeviceWrap, secret: &[u8]) -> Result<Key32> {
+    let mut dek = Key32::zeroed();
+    dek.bytes_mut().copy_from_slice(&wrap.wrapped);
+    cipher(&device_key(secret, &wrap.vault_id)?)
+        .decrypt_inout_detached(
+            &XNonce::from(wrap.nonce),
+            &device_aad(&wrap.vault_id),
+            dek.bytes_mut().as_mut_slice().into(),
+            &Tag::from(wrap.tag),
+        )
+        .map_err(|_| Error::StaleDeviceKey)?;
     Ok(dek)
 }
 

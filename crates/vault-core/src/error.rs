@@ -17,6 +17,9 @@ pub enum Error {
     Tampered,
     #[error("la boveda fue creada por una version mas reciente")]
     UnsupportedSchema,
+    /// La clave de este equipo no corresponde a la version actual de la boveda.
+    #[error("la clave de este equipo ya no sirve")]
+    StaleDeviceKey,
     #[error("contenido de la boveda no valido")]
     MalformedPayload,
     #[error("la boveda no tiene clave de recuperacion")]

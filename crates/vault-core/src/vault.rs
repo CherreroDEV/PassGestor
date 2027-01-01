@@ -1,5 +1,5 @@
 //! Ciclo de vida de una boveda abierta.
-use crate::crypto::{self, KdfParams};
+use crate::crypto::{self, DeviceWrap, KdfParams};
 use crate::format::{HEADER_LEN, Header, MAX_CONTENT, SlotType, TAG_LEN, padded_len};
 use crate::model::Payload;
 use crate::rng::Entropy;
@@ -55,6 +55,28 @@ impl Session {
         let secret = normalize(password)?;
         let (header, dek, payload) = open_bytes(bytes, SlotType::Password, secret.as_bytes())?;
         Ok(Self { fs, path, header, dek, payload, _lock: lock })
+    }
+
+    /// Abre con una clave de este equipo creada por `wrap_for_device`. Si la DEK ha
+    /// rotado desde entonces, devuelve `StaleDeviceKey`: hace falta la contrasena.
+    pub fn open_with_device(fs: Arc<dyn VaultFs>, path: &Path, wrap: &DeviceWrap, secret: &[u8]) -> Result<Self> {
+        let (path, lock, bytes) = prepare(&*fs, path)?;
+        if Header::parse(&bytes)?.vault_id != wrap.vault_id {
+            return Err(Error::StaleDeviceKey);
+        }
+        let dek = crypto::unwrap_for_device(wrap, secret)?;
+        // Una DEK antigua y un archivo danado son indistinguibles aqui; la contrasena lo aclara.
+        let (header, payload) = open_with_dek(bytes, &dek).map_err(|e| match e {
+            Error::Tampered => Error::StaleDeviceKey,
+            other => other,
+        })?;
+        Ok(Self { fs, path, header, dek, payload, _lock: lock })
+    }
+
+    /// Envuelve la DEK con el secreto de este equipo. Exige la contrasena maestra.
+    pub fn wrap_for_device(&self, password: &SecretString, secret: &[u8]) -> Result<DeviceWrap> {
+        self.verify_password(password)?;
+        crypto::wrap_for_device(&mut SysRng, &self.header.vault_id, secret, &self.dek)
     }
 
     /// Abre con la clave de recuperacion. Obliga a fijar otra contrasena y emite

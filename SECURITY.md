@@ -36,7 +36,8 @@ Interesa especialmente cualquier forma de:
 - obtener desde la interfaz un secreto que no se ha pedido mostrar, o invocar un comando no permitido;
 - que PassGestor genere tráfico de red;
 - que un secreto copiado llegue al historial o a la nube de Windows, o no se borre;
-- acceder a la bóveda después de un bloqueo.
+- acceder a la bóveda después de un bloqueo;
+- abrir una bóveda con los datos que Windows Hello deja en disco, sin pasar por él.
 
 ## Fuera del modelo de amenazas
 
@@ -48,6 +49,8 @@ Son límites conocidos, no vulnerabilidades:
 - programas que lean el portapapeles mientras contiene un secreto, o que ignoren las marcas de exclusión;
 - sustituir la bóveda por una versión antigua y válida: se avisa si se detecta, pero no se puede impedir sin conexión;
 - el tráfico que Windows o el actualizador de WebView2 generen por su cuenta, fuera de los procesos de la aplicación;
+- con **Windows Hello** activado: quien pueda superarlo en ese equipo, por ejemplo conociendo el PIN, abre la bóveda. También un programa malicioso que engañe al usuario para que lo confirme;
+- el plazo para volver a pedir la contraseña maestra es una ayuda para no olvidarla, no una barrera: quien pueda editar los archivos de la aplicación puede alargarlo, aunque seguirá necesitando Windows Hello;
 - contraseñas maestras débiles, su pérdida, la coacción y el phishing;
 - copias antiguas tras cambiar la contraseña: siguen abriéndose con la anterior hasta que las elimines.
 

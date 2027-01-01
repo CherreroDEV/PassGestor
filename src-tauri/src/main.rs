@@ -4,6 +4,7 @@ mod clipboard;
 mod commands;
 mod dialogs;
 mod dto;
+mod hello;
 mod lifecycle;
 mod settings;
 mod state;
@@ -46,6 +47,11 @@ fn main() {
             vault_change_password,
             vault_set_recovery,
             vault_upgrade_kdf,
+            hello_status,
+            hello_enable,
+            hello_disable,
+            hello_set_days,
+            hello_unlock,
             backup_list,
             backup_restore,
             backup_purge,
@@ -75,7 +81,7 @@ fn main() {
         ])
         .setup(|app| {
             let folder = settings::data_folder()?;
-            app.manage(state::App::new(settings::Store::load(&folder)));
+            app.manage(state::App::new(settings::Store::load(&folder), hello::Devices::load(&folder)));
             window::create(app.handle(), &folder)?;
             lifecycle::start(app.handle())?;
             Ok(())

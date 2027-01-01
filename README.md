@@ -29,6 +29,7 @@ Además:
 - **Revisión de salud** local: tokens caducados o que caducan en menos de 30 días, secretos repetidos, contraseñas débiles o antiguas.
 - **Copia como `VARIABLE=secreto`** para archivos de entorno.
 - **Portapapeles protegido:** se borra solo y queda fuera del historial y de la nube de Windows.
+- **Desbloqueo con Windows Hello** opcional: huella, cara o PIN. Viene desactivado.
 - **Bloqueo automático** por inactividad, al minimizar, al bloquear Windows y al suspender.
 - **Importación** desde KeePass, KeePassXC y Bitwarden, y copias de seguridad cifradas automáticas.
 
@@ -49,16 +50,25 @@ La aplicación ocupa unos 8 MB. Los instaladores incluyen el instalador sin cone
 Los binarios **no están firmados**, porque un certificado de firma de código tiene un coste anual. Windows mostrará «Windows protegió su PC» y «Editor desconocido». Es lo esperable, pero el aviso no distingue un archivo legítimo de uno falsificado, así que comprueba la descarga antes de continuar:
 
 ```powershell
-Get-FileHash .\PassGestor_0.1.1_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\PassGestor_0.2.0_x64-setup.exe -Algorithm SHA256
 ```
 
 El resultado debe coincidir con la línea correspondiente de `SHA256SUMS.txt`. Con [GitHub CLI](https://cli.github.com) puedes comprobar también que el archivo se compiló en este repositorio:
 
 ```powershell
-gh attestation verify .\PassGestor_0.1.1_x64-setup.exe --repo CherreroDEV/PassGestor
+gh attestation verify .\PassGestor_0.2.0_x64-setup.exe --repo CherreroDEV/PassGestor
 ```
 
 Si no coincide, no lo ejecutes. Si prefieres no fiarte de binarios ajenos, [compílalo tú](#compilar-desde-el-código).
+
+## Windows Hello
+
+Puedes abrir la bóveda con tu huella, tu cara o tu PIN de Windows en lugar de escribir la contraseña maestra cada vez. Se activa en **Ajustes → Windows Hello**, necesita un equipo con TPM 2.0 y vale solo para ese equipo.
+
+- La contraseña maestra sigue funcionando siempre, y se pide cada cierto tiempo para que no la olvides: 14 días por defecto, entre 1 y 90.
+- No es una simple pregunta de sí o no: la clave de la bóveda se guarda cifrada con una clave de Windows Hello que hay que desbloquear para poder usarla.
+- **Es más cómodo, pero algo menos seguro.** Quien pueda pasar Windows Hello en ese equipo, por ejemplo sabiendo tu PIN, podrá abrir la bóveda.
+- Cambiar la contraseña maestra lo desactiva.
 
 ## Copiar o mover tu bóveda
 
@@ -182,7 +192,7 @@ pwsh tools/check-network.ps1 target\release\passgestor.exe
 |---|---|
 | `crates/vault-core` | Formato, cifrado, generador, TOTP y auditoría. Sin `unsafe` ni dependencias de Windows |
 | `crates/os-guard` | Portapapeles, memoria y eventos de Windows. El único código propio con `unsafe` |
-| `src-tauri` | Ventana, permisos y los 40 comandos que puede usar la interfaz |
+| `src-tauri` | Ventana, permisos y los 45 comandos que puede usar la interfaz |
 | `ui` | Interfaz en React y TypeScript |
 | `tools` | Verificador, pruebas y publicación |
 
@@ -196,7 +206,7 @@ El código tiene licencia [MIT](LICENSE). Las dos listas de palabras tienen lice
 
 ## English
 
-**PassGestor** is an offline, encrypted manager for passwords, API keys and secure notes on Windows. The interface is in Spanish. Everything lives in a single `.vault` file: no account, no cloud, no telemetry. Entries can belong to several groups at once, and logins are also grouped automatically by email address.
+**PassGestor** is an offline, encrypted manager for passwords, API keys and secure notes on Windows. The interface is in Spanish. Everything lives in a single `.vault` file: no account, no cloud, no telemetry. Windows Hello unlock is available and off by default. Entries can belong to several groups at once, and logins are also grouped automatically by email address.
 
 - **Cryptography:** Argon2id (128 MiB) derives a key that wraps a random data key; contents are sealed with XChaCha20-Poly1305 and the whole header is authenticated. It relies on RustCrypto libraries.
 - **Not externally audited.** It has an extensive test suite, but no independent expert has reviewed it. Keep a backup.

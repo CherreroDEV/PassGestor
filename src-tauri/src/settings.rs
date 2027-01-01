@@ -105,13 +105,17 @@ impl Store {
 
     // Perder una preferencia no justifica interrumpir al usuario.
     fn save(&self) {
-        let Ok(json) = serde_json::to_vec_pretty(&self.data) else { return };
-        let temp = self.file.with_extension("json.tmp");
-        let _ = std::fs::remove_file(&temp);
-        if NativeFs.write_new_synced(&temp, &json).is_ok() {
-            let _ = NativeFs.replace(&temp, &self.file);
-        }
+        let _ = write_json(&self.file, &self.data);
     }
+}
+
+/// Sustituye un archivo JSON de forma atomica.
+pub fn write_json(file: &Path, data: &impl Serialize) -> io::Result<()> {
+    let json = serde_json::to_vec_pretty(data)?;
+    let temp = file.with_extension("json.tmp");
+    let _ = std::fs::remove_file(&temp);
+    NativeFs.write_new_synced(&temp, &json)?;
+    NativeFs.replace(&temp, file)
 }
 
 #[cfg(test)]

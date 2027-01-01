@@ -1,6 +1,6 @@
-import { type FormEvent, useEffect, useState } from "react";
-import { api, type Status, type VaultRef } from "./ipc";
-import { Check, Dial, Input, NewPassword, Problem, RecoveryKey, take, takeNew, useAction } from "./ui";
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import { api, type HelloStatus, type Status, type VaultRef } from "./ipc";
+import { Check, Dial, Icon, Input, NewPassword, Problem, RecoveryKey, take, takeNew, useAction } from "./ui";
 import { formatDateTime } from "./util";
 
 type Mode = "unlock" | "create" | "recover" | "restore";
@@ -20,6 +20,9 @@ export function LockScreen(props: { status: Status; onOpen: (older: boolean) => 
   const [key, setKey] = useState<string | null>(null);
   const [backups, setBackups] = useState<{ id: number }[]>([]);
   const [done, setDone] = useState("");
+  const [hello, setHello] = useState<HelloStatus | null>(null);
+  // Solo al arrancar la aplicación: tras un bloqueo puede no haber nadie delante.
+  const offer = useRef(status.lockReason === null);
   const { busy, error, run, setError } = useAction();
 
   useEffect(() => {
@@ -28,6 +31,27 @@ export function LockScreen(props: { status: Status; onOpen: (older: boolean) => 
       setVault(list[0] ?? null);
     });
   }, []);
+
+  const withHello = (reference: string) => run(async () => {
+    try {
+      onOpen(await api.helloUnlock(reference));
+    } catch (e) {
+      setHello(await api.hello(reference));
+      throw e;
+    }
+  });
+  useEffect(() => {
+    setHello(null);
+    if (!vault) return;
+    let current = true;
+    void api.hello(vault.ref).then((h) => {
+      if (!current) return;
+      setHello(h);
+      if (offer.current && h.available && h.enabled && !h.expired) void withHello(vault.ref);
+      offer.current = false;
+    }, () => {});
+    return () => { current = false; };
+  }, [vault?.ref]);
 
   const change = (next: Mode) => { setError(""); setDone(""); setMode(next); };
   const openOther = () => run(async () => {
@@ -95,6 +119,9 @@ export function LockScreen(props: { status: Status; onOpen: (older: boolean) => 
               <>
                 {status.lockReason && REASONS[status.lockReason] && !error && !done && <p>{REASONS[status.lockReason]}</p>}
                 {done && <p role="status">{done}</p>}
+                {hello?.enabled && hello.available && (hello.expired
+                  ? <p>Hoy toca escribir la contraseña maestra. Después podrás volver a usar Windows Hello.</p>
+                  : <button type="button" className="hello" disabled={busy} onClick={() => void withHello(vault.ref)}><Icon name="hello" />Desbloquear con Windows Hello</button>)}
                 <Input label="Contraseña maestra" name="password" type="password" required autoFocus />
               </>
             )}

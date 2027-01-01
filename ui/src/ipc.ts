@@ -15,7 +15,8 @@ export interface Status {
   version: string;
 }
 export interface VaultRef { ref: string; name: string }
-export interface NewKey { recoveryKey: string | null }
+export interface NewKey { recoveryKey: string | null; helloRevoked: boolean }
+export interface HelloStatus { available: boolean; enabled: boolean; expired: boolean; maxDays: number }
 export interface Security {
   autolock_secs: number;
   clipboard_secs: number;
@@ -162,6 +163,12 @@ export const api = {
   setRecovery: (password: string, enabled: boolean) => invoke<NewKey>("vault_set_recovery", { password, enabled }),
   upgradeKdf: (password: string, memoryMib: number, passes: number) =>
     invoke<void>("vault_upgrade_kdf", { password, memoryMib, passes }),
+  /** Sin referencia, consulta la bóveda abierta. */
+  hello: (reference: string | null) => invoke<HelloStatus>("hello_status", { reference }),
+  helloEnable: (password: string, maxDays: number) => invoke<void>("hello_enable", { password, maxDays }),
+  helloDisable: () => invoke<void>("hello_disable"),
+  helloDays: (maxDays: number) => invoke<void>("hello_set_days", { maxDays }),
+  helloUnlock: (reference: string) => invoke<boolean>("hello_unlock", { reference }),
   backups: (reference: string) => invoke<{ id: number }[]>("backup_list", { reference }),
   restoreBackup: (reference: string, id: number, password: string) =>
     invoke<void>("backup_restore", { reference, id, password }),
@@ -201,6 +208,10 @@ export const ERRORS: Record<string, string> = {
   too_new: "Esta bóveda se creó con una versión más reciente. Actualiza PassGestor para abrirla.",
   unlock_failed: "Contraseña o clave incorrecta. Revisa mayúsculas y distribución del teclado.",
   damaged: "La bóveda está dañada o alguien la ha modificado. Puedes restaurar una copia de seguridad.",
+  hello_canceled: "Windows Hello se ha cancelado. Inténtalo de nuevo o escribe la contraseña maestra.",
+  hello_unavailable: "Windows Hello no está disponible ahora. Escribe la contraseña maestra.",
+  hello_expired: "Hoy toca escribir la contraseña maestra. Después podrás volver a usar Windows Hello.",
+  hello_stale: "Windows Hello ya no sirve para esta bóveda. Ábrela con la contraseña maestra y vuelve a activarlo en Ajustes.",
   no_recovery: "Esta bóveda no tiene clave de recuperación.",
   bad_recovery_key: "La clave de recuperación tiene algún carácter mal copiado. Son 9 grupos de 4.",
   weak_password: "Contraseña demasiado débil. Usa al menos 12 caracteres poco predecibles; varias palabras al azar funcionan bien.",
