@@ -1,0 +1,20 @@
+[package]
+name = "os-guard"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+vault-core = { path = "../vault-core" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.101.0", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Memory"] }
+
+[dev-dependencies]
+tempfile = "=3.27.0"
+secrecy = "=0.10.3"

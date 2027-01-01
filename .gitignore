@@ -1,0 +1,48 @@
+# --- Datos de usuario: nunca deben llegar al repositorio ---
+*.vault
+*.vault.lock
+*.bak
+*.tmp
+*.kdbx
+*.csv
+*.env
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+*recovery*.txt
+portable.flag
+settings.json
+
+# --- Compilacion ---
+/target
+**/target/
+node_modules/
+dist/
+*.exe
+*.msi
+*.dll
+*.pdb
+*.wixobj
+*.wixpdb
+*.tsbuildinfo
+src-tauri/gen/
+
+# --- Entorno local ---
+.vscode/
+.idea/
+.claude/
+*.log
+*.dmp
+*.swp
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# --- Excepciones: datos publicos de prueba, sin secretos reales ---
+!crates/vault-core/tests/data/golden_v*.vault
+!crates/vault-core/tests/data/golden_v*.recovery.txt
