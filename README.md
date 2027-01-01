@@ -50,13 +50,13 @@ La aplicación ocupa unos 8 MB. Los instaladores incluyen el instalador sin cone
 Los binarios **no están firmados**, porque un certificado de firma de código tiene un coste anual. Windows mostrará «Windows protegió su PC» y «Editor desconocido». Es lo esperable, pero el aviso no distingue un archivo legítimo de uno falsificado, así que comprueba la descarga antes de continuar:
 
 ```powershell
-Get-FileHash .\PassGestor_0.2.0_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\PassGestor_0.2.1_x64-setup.exe -Algorithm SHA256
 ```
 
 El resultado debe coincidir con la línea correspondiente de `SHA256SUMS.txt`. Con [GitHub CLI](https://cli.github.com) puedes comprobar también que el archivo se compiló en este repositorio:
 
 ```powershell
-gh attestation verify .\PassGestor_0.2.0_x64-setup.exe --repo CherreroDEV/PassGestor
+gh attestation verify .\PassGestor_0.2.1_x64-setup.exe --repo CherreroDEV/PassGestor
 ```
 
 Si no coincide, no lo ejecutes. Si prefieres no fiarte de binarios ajenos, [compílalo tú](#compilar-desde-el-código).

@@ -418,6 +418,7 @@ La firma PKCS#1 v1.5 es determinista, por lo que el mismo reto reproduce la mism
 - **Activarlo exige la contraseña maestra**, y cancelar no deja ningún registro ni clave.
 - **Cualquier rotación de la DEK lo revoca:** cambiar la contraseña maestra, renovar o revocar la clave de recuperación, o abrir con ella. También se borra la clave de Windows.
 - **Caducidad:** pasados entre 1 y 90 días (14 por defecto) sin usar la contraseña maestra, se exige. Un reloj atrasado cuenta como caducado. Es una política de la aplicación, no una garantía criptográfica.
+- El diálogo lo muestra otro proceso de Windows, que no puede ponerse delante por sí mismo. PassGestor le cede el primer plano y le da el foco una sola vez.
 - Se ofrece automáticamente solo al arrancar; tras un bloqueo hay que pulsar el botón, porque puede no haber nadie delante.
 
 ### 4.6 Endurecimiento de WebView2

@@ -2272,7 +2272,7 @@ dependencies = [
 
 [[package]]
 name = "os-guard"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "getrandom 0.4.4",
  "secrecy",
@@ -2339,7 +2339,7 @@ dependencies = [
 
 [[package]]
 name = "passgestor"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "getrandom 0.4.4",
  "os-guard",
@@ -3921,7 +3921,7 @@ dependencies = [
 
 [[package]]
 name = "vault-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "argon2",
  "chacha20poly1305",

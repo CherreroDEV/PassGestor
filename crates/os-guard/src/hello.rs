@@ -1,6 +1,7 @@
 //! Windows Hello. No se limita a preguntar "es el usuario?": obtiene una firma que
 //! solo puede producir la clave del TPM tras la huella, la cara o el PIN. De esa
 //! firma se deriva la clave que abre la boveda.
+use crate::foreground::BringDialogToFront;
 use windows::Security::Credentials::{
     KeyCredential, KeyCredentialCreationOption, KeyCredentialManager, KeyCredentialStatus,
 };
@@ -55,6 +56,7 @@ pub fn create(name: &str) -> Result<(), HelloError> {
         return Err(HelloError::Unavailable);
     }
     let option = KeyCredentialCreationOption::ReplaceExisting;
+    let _front = BringDialogToFront::start();
     check(KeyCredentialManager::RequestCreateAsync(&HSTRING::from(name), option)?.join()?.Status()?)
 }
 
@@ -65,6 +67,7 @@ pub fn sign(name: &str, challenge: &[u8; 32]) -> Result<Zeroizing<Vec<u8>>, Hell
     check(opened.Status()?)?;
     let credential: KeyCredential = opened.Credential()?;
     let data = CryptographicBuffer::CreateFromByteArray(challenge)?;
+    let _front = BringDialogToFront::start();
     let signed = credential.RequestSignAsync(&data)?.join()?;
     check(signed.Status()?)?;
     let mut raw = Array::<u8>::new();
@@ -101,6 +104,38 @@ mod tests {
         assert_eq!(check(KeyCredentialStatus::UserPrefersPassword), Err(HelloError::Canceled));
         assert_eq!(check(KeyCredentialStatus::NotFound), Err(HelloError::Missing));
         assert_eq!(check(KeyCredentialStatus::SecurityDeviceLocked), Err(HelloError::Unavailable));
+    }
+
+    /// Abre el dialogo real unos segundos y lo cancela; no hay que escribir nada.
+    /// Sin `BringDialogToFront`, Windows 11 lo deja detras de la ventana activa.
+    #[test]
+    #[ignore = "abre el dialogo real de Windows Hello"]
+    fn real_dialog_comes_to_the_front() {
+        use crate::foreground::find_dialog;
+        use std::time::Duration;
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+        assert!(is_available(), "este equipo no admite Windows Hello");
+        // Uno cancelado tarda unos segundos en desaparecer.
+        (0..200).take_while(|_| find_dialog().is_some()).for_each(|_| std::thread::sleep(Duration::from_millis(100)));
+        assert!(find_dialog().is_none(), "ya habia un dialogo abierto");
+        let name = HSTRING::from("PassGestor-prueba-de-foco");
+        // SAFETY: consulta sin parametros.
+        let active = || unsafe { GetForegroundWindow() };
+        let front = BringDialogToFront::start();
+        let request = KeyCredentialManager::RequestCreateAsync(&name, KeyCredentialCreationOption::ReplaceExisting)
+            .expect("abrir el dialogo");
+        let mut focused = false;
+        for _ in 0..50 {
+            std::thread::sleep(Duration::from_millis(100));
+            focused = find_dialog().is_some_and(|d| d == active());
+            if focused {
+                break;
+            }
+        }
+        drop(front);
+        let _ = request.Cancel();
+        delete("PassGestor-prueba-de-foco");
+        assert!(focused, "el dialogo debe quedar delante");
     }
 
     #[test]

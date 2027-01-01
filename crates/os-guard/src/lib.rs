@@ -1,6 +1,8 @@
 //! Integracion con Windows. Es el unico crate propio que contiene `unsafe`.
 #[cfg(windows)]
 pub mod clipboard;
+#[cfg(windows)]
+mod foreground;
 mod fs_replace;
 #[cfg(windows)]
 pub mod hello;
