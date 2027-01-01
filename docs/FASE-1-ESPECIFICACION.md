@@ -488,4 +488,5 @@ Verificado antes: versiones publicadas, eliminación de `OsRng`, respaldo `postM
 
 Requiere código en ejecución y se comprobará en su fase:
 
-- **Fase 4:** eliminar del `.exe` las rutas del equipo de compilación, que incluyen el nombre de usuario, **antes de distribuirlo**; licencias de terceros incluidas en el binario; captura de tráfico real de WebView2; reproducibilidad del `.exe` (los instaladores incluyen marcas de tiempo y no se prometen idénticos). Sin certificado de firma de código, SmartScreen mostrará un aviso al instalar.
+- **Fase 4, cumplido:** `trim-paths` elimina de los binarios las rutas del equipo de compilación y `tools/check-artifacts.ps1` lo comprueba dentro de cada instalador; las licencias de terceros se distribuyen con el programa.
+- **Límite conocido:** la ausencia de tráfico se ha comprobado por muestreo de conexiones, no con una captura de paquetes prolongada. Sin certificado de firma de código, SmartScreen mostrará un aviso al instalar.

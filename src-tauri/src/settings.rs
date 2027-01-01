@@ -44,7 +44,8 @@ pub fn data_folder() -> io::Result<PathBuf> {
         Some(p) => p,
         None => {
             let base = std::env::var_os("LOCALAPPDATA").ok_or(io::ErrorKind::NotFound)?;
-            PathBuf::from(base).join("PassGestor")
+            // El instalador usa `%LOCALAPPDATA%\PassGestor` para el programa: no mezclarlos.
+            PathBuf::from(base).join("app.passgestor.desktop")
         }
     };
     std::fs::create_dir_all(&folder)?;

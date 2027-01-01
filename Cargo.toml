@@ -19,12 +19,16 @@ dbg_macro = "deny"
 print_stdout = "deny"
 print_stderr = "deny"
 
+# `trim-paths` quita de los binarios las rutas del equipo de compilacion, que
+# incluyen el nombre de usuario. `tools/check-artifacts.ps1` lo comprueba.
 # `unwind` es deliberado: con `abort` no se ejecutan los Drop que borran claves.
 [profile.release]
 panic = "unwind"
 lto = true
 codegen-units = 1
+opt-level = 3
 strip = true
+trim-paths = "all"
 
 # La criptografia sin optimizar haria la suite impracticable.
 [profile.dev.package."*"]

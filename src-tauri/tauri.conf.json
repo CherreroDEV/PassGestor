@@ -16,7 +16,9 @@
       "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
       "devCsp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://localhost:1420 ipc: http://ipc.localhost",
       "freezePrototype": true,
-      "capabilities": ["main"]
+      "capabilities": [
+        "main"
+      ]
     },
     "windows": [
       {
@@ -41,7 +43,44 @@
     ]
   },
   "bundle": {
-    "active": false,
-    "icon": ["icons/icon.ico"]
+    "active": true,
+    "targets": [
+      "nsis",
+      "msi"
+    ],
+    "icon": [
+      "icons/icon.ico"
+    ],
+    "publisher": "PassGestor contributors",
+    "copyright": "Copyright (c) 2027 PassGestor contributors. MIT License.",
+    "license": "MIT",
+    "licenseFile": "../LICENSE",
+    "category": "Utility",
+    "shortDescription": "Gestor de contraseñas y credenciales cifrado y sin conexión",
+    "longDescription": "Guarda contraseñas, claves de API y notas seguras en un archivo cifrado que nunca sale de tu equipo.",
+    "resources": {
+      "../LICENSE": "LICENSE.txt",
+      "../THIRD-PARTY-LICENSES.txt": "THIRD-PARTY-LICENSES.txt",
+      "../crates/vault-core/wordlists/LICENSES.md": "WORDLIST-LICENSES.md"
+    },
+    "windows": {
+      "allowDowngrades": false,
+      "webviewInstallMode": {
+        "type": "offlineInstaller"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "languages": [
+          "Spanish",
+          "English"
+        ],
+        "displayLanguageSelector": false
+      },
+      "wix": {
+        "language": "es-ES",
+        "upgradeCode": "bbd85587-fe94-4d84-b84d-51353308bc85"
+      }
+    }
   }
 }

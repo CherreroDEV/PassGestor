@@ -1,8 +1,15 @@
-// Verificacion independiente del formato: descifra el archivo de referencia siguiendo
-// docs/FASE-1-ESPECIFICACION.md con OpenSSL (Node) y HChaCha20 escrito aqui.
-// No usa nada del codigo Rust. Solo desarrollo. Uso: node tools/verify_golden.mjs
+// Verificacion independiente del formato .vault. Sigue docs/FASE-1-ESPECIFICACION.md con
+// OpenSSL (Node 24.7 o posterior) y un HChaCha20 escrito aqui; no usa nada del codigo Rust.
+//
+//   node tools/verify_golden.mjs                   comprueba los archivos de referencia
+//   node tools/verify_golden.mjs mi-boveda.vault   pide la contrasena y comprueba tu boveda
+//
+// Solo lee el archivo. De una boveda propia muestra recuentos, nunca su contenido.
 import { argon2Sync, createDecipheriv, createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { stdin, stderr } from "node:process";
+import { createInterface } from "node:readline";
+import { Writable } from "node:stream";
 
 const dir = new URL("../crates/vault-core/tests/data/", import.meta.url);
 const load = (name) => readFileSync(new URL(name, dir));
@@ -53,6 +60,37 @@ function open(file, offset, secret) {
     file.subarray(320, -16), file.subarray(-16));
   const length = Number(plain.readBigUInt64LE(0));
   return JSON.parse(plain.subarray(8, 8 + length).toString("utf8"));
+}
+
+/** Lee una linea sin mostrarla en pantalla. */
+function askPassword() {
+  stderr.write("Contraseña maestra: ");
+  const silent = new Writable({ write: (_chunk, _encoding, done) => done() });
+  const input = createInterface({ input: stdin, output: silent, terminal: stdin.isTTY });
+  return new Promise((resolve) => input.once("line", (line) => { input.close(); stderr.write("\n"); resolve(line); }));
+}
+
+if (process.argv[2]) {
+  const file = readFileSync(process.argv[2]);
+  const magic = Buffer.from([0x89, 0x50, 0x47, 0x56, 0x0d, 0x0a, 0x1a, 0x0a]);
+  if (file.length < 65872 || !file.subarray(0, 8).equals(magic) || file.readUInt16LE(8) !== 1) {
+    console.error("No es una bóveda .vault de formato 1");
+    process.exit(1);
+  }
+  console.log(`Argon2id: ${file.readUInt32LE(36) / 1024} MiB, ${file.readUInt32LE(40)} pasadas, ${file.readUInt32LE(44)} carriles`);
+  console.log(`Clave de recuperación: ${file[160] === 2 ? "sí" : "no"}`);
+  let payload;
+  try {
+    payload = open(file, 32, Buffer.from((await askPassword()).normalize("NFC")));
+  } catch {
+    console.error("No se pudo abrir: contraseña incorrecta o archivo modificado");
+    process.exit(1);
+  }
+  const count = {};
+  for (const e of payload.entries) { const kind = Object.keys(e.data ?? { login: 0 })[0]; count[kind] = (count[kind] ?? 0) + 1; }
+  console.log(`OK: cabecera y contenido auténticos. Esquema ${payload.schema}, revisión ${payload.revision}`);
+  console.log(`Entradas: ${payload.entries.length}`, count);
+  process.exit(0);
 }
 
 // Base32 Crockford: 32 simbolos de clave y 4 de control.
