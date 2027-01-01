@@ -14,12 +14,17 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Sin estado incremental y con depuración mínima: compila antes y la caché ocupa menos.
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
+# La caché solo acelera estas comprobaciones. release.yml no la usa: lo que se publica
+# se compila siempre desde cero.
 jobs:
-  test:
-    name: Tests, lint y verificador
+  lint:
+    name: Formato y clippy
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,19 +34,55 @@ jobs:
           node-version: 26.15.1
       # La versión y los componentes salen de rust-toolchain.toml.
       - run: rustup toolchain install
+      - name: Caché de dependencias compiladas
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: lint-${{ runner.os }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml', 'rust-toolchain.toml') }}
+          restore-keys: lint-${{ runner.os }}-
+      - run: npm ci
+      # El backend incrusta la interfaz: hay que compilarla antes.
+      - name: Tipos y compilación de la interfaz
+        run: npm run build
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  test:
+    name: Tests y verificador
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.1
+      # La versión y los componentes salen de rust-toolchain.toml.
+      - run: rustup toolchain install
+      - name: Caché de dependencias compiladas
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: test-${{ runner.os }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml', 'rust-toolchain.toml') }}
+          restore-keys: test-${{ runner.os }}-
       - run: npm ci
       # El backend incrusta la interfaz: hay que compilarla antes.
       - name: Tipos y compilación de la interfaz
         run: npm run build
       - name: Tests de la interfaz
         run: npm test
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
       - name: Verificador independiente (Node/OpenSSL)
         run: node tools/verify_golden.mjs
       - name: Licencias de terceros al día
         run: node tools/third-party.mjs --check
+      - run: cargo test --workspace --locked
 
   deny:
     name: Dependencias (cargo-deny)
