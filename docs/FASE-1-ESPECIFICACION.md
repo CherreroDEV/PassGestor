@@ -248,7 +248,7 @@ uniforme(n):  limite = 2^32 − (2^32 mod n)
 
 ### 3.2 Contraseñas
 
-Longitud de 8 a 128. Conjuntos disjuntos tras deduplicar y excluir ambiguos (`0 O 1 l I`). Símbolos: ASCII imprimible no alfanumérico.
+Longitud de 8 a 128. Conjuntos disjuntos tras deduplicar y excluir ambiguos (`0 O 1 l I`). Símbolos: ASCII imprimible no alfanumérico. El usuario puede excluir además cualquier carácter: se retira del alfabeto antes de generar, así que el resultado sigue siendo uniforme y la entropía mostrada, exacta. Un conjunto que quede vacío deja de exigirse.
 
 La opción «al menos uno de cada conjunto» se implementa generando la cadena completa y **rechazándola entera** si falta algún conjunto. Insertar caracteres a la fuerza sesgaría la distribución. El resultado es uniforme sobre el subconjunto válido y la entropía es exacta por inclusión-exclusión:
 

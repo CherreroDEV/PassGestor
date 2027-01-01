@@ -25,7 +25,7 @@ Los grupos se guardan cifrados dentro de la bóveda, como todo lo demás.
 
 Además:
 
-- **Generador** de contraseñas y de frases de palabras en español o inglés, con su entropía exacta.
+- **Generador** de contraseñas y de frases de palabras en español o inglés, con su entropía exacta. Puedes activar o quitar los símbolos, evitar caracteres parecidos y excluir los que no quieras.
 - **Revisión de salud** local: tokens caducados o que caducan en menos de 30 días, secretos repetidos, contraseñas débiles o antiguas.
 - **Copia como `VARIABLE=secreto`** para archivos de entorno.
 - **Portapapeles protegido:** se borra solo y queda fuera del historial y de la nube de Windows.
@@ -49,16 +49,25 @@ La aplicación ocupa unos 8 MB. Los instaladores incluyen el instalador sin cone
 Los binarios **no están firmados**, porque un certificado de firma de código tiene un coste anual. Windows mostrará «Windows protegió su PC» y «Editor desconocido». Es lo esperable, pero el aviso no distingue un archivo legítimo de uno falsificado, así que comprueba la descarga antes de continuar:
 
 ```powershell
-Get-FileHash .\PassGestor_0.1.0_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\PassGestor_0.1.1_x64-setup.exe -Algorithm SHA256
 ```
 
 El resultado debe coincidir con la línea correspondiente de `SHA256SUMS.txt`. Con [GitHub CLI](https://cli.github.com) puedes comprobar también que el archivo se compiló en este repositorio:
 
 ```powershell
-gh attestation verify .\PassGestor_0.1.0_x64-setup.exe --repo CherreroDEV/PassGestor
+gh attestation verify .\PassGestor_0.1.1_x64-setup.exe --repo CherreroDEV/PassGestor
 ```
 
 Si no coincide, no lo ejecutes. Si prefieres no fiarte de binarios ajenos, [compílalo tú](#compilar-desde-el-código).
+
+## Copiar o mover tu bóveda
+
+La bóveda es un archivo `.vault` independiente: puedes copiarlo a un USB, a otro disco o a otro equipo, y abrirlo allí con la misma contraseña maestra.
+
+- Cópialo con la bóveda bloqueada o la aplicación cerrada.
+- Las copias `.bak` automáticas están en la misma carpeta, así que no protegen si falla el disco. Guarda de vez en cuando una copia en otro sitio.
+- Cada copia es independiente: los cambios de una no llegan a las demás, y no se pueden combinar.
+- Una copia antigua se abre con la contraseña maestra que tenía entonces.
 
 ## Cómo se protege la bóveda
 

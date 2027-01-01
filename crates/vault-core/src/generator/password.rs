@@ -19,6 +19,8 @@ pub struct PasswordOptions {
     /// Vacio para no usar simbolos.
     pub symbols: String,
     pub exclude_ambiguous: bool,
+    /// Caracteres que no deben aparecer. Se ignoran los que no se usarian de todos modos.
+    pub exclude: String,
     /// Exige al menos un caracter de cada conjunto.
     pub require_each: bool,
 }
@@ -32,6 +34,7 @@ impl Default for PasswordOptions {
             digits: true,
             symbols: DEFAULT_SYMBOLS.to_owned(),
             exclude_ambiguous: false,
+            exclude: String::new(),
             require_each: true,
         }
     }
@@ -46,13 +49,18 @@ impl PasswordOptions {
         if !self.symbols.bytes().all(|b| b.is_ascii_punctuation()) {
             return Err(Error::InvalidInput("simbolos"));
         }
+        if self.exclude.len() > 1024 {
+            return Err(Error::InvalidInput("caracteres excluidos"));
+        }
+        let banned = |b: u8| {
+            self.exclude.contains(char::from(b)) || (self.exclude_ambiguous && AMBIGUOUS.contains(char::from(b)))
+        };
         let on = |enabled: bool, set: &'static str| if enabled { set } else { "" };
         let sets = [on(self.upper, UPPER), on(self.lower, LOWER), on(self.digits, DIGITS), &self.symbols];
         let classes: Vec<Vec<u8>> = sets
             .iter()
             .map(|set| {
-                let mut c: Vec<u8> =
-                    set.bytes().filter(|b| !self.exclude_ambiguous || !AMBIGUOUS.as_bytes().contains(b)).collect();
+                let mut c: Vec<u8> = set.bytes().filter(|b| !banned(*b)).collect();
                 c.sort_unstable();
                 c.dedup();
                 c
@@ -60,7 +68,7 @@ impl PasswordOptions {
             .filter(|c| !c.is_empty())
             .collect();
         if classes.iter().map(Vec::len).sum::<usize>() < 2 {
-            return Err(Error::InvalidInput("alfabeto"));
+            return Err(Error::InvalidInput("no quedan caracteres suficientes para elegir"));
         }
         Ok(classes)
     }

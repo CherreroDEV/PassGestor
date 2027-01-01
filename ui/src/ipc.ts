@@ -132,6 +132,8 @@ export interface PasswordOptions {
   digits: boolean;
   symbols: string;
   excludeAmbiguous: boolean;
+  /** Caracteres que el usuario no quiere en sus contraseñas. */
+  exclude: string;
 }
 export interface PassphraseOptions {
   spanish: boolean;

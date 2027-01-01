@@ -201,7 +201,22 @@ try {
   await click("Salud"); await has("Tokens caducados"); await has("Caducan en menos de 30 días"); await has("Secretos repetidos");
   check(true, "la auditoría detecta caducados, próximos y repetidos");
   await shot("10-salud");
-  await click("Generador"); await until("document.querySelector('.made .secret')"); await click("Frase de palabras");
+  await click("Generador"); await until("document.querySelector('.made .secret')"); await until("document.querySelector('[name=use-symbols]')");
+  const made = () => run("return document.querySelector('.made .secret').innerText");
+  const bits = () => run("return parseFloat(document.querySelector('.made small').innerText.replace(',','.'))");
+  const full = await bits();
+  await run("document.querySelector('[name=use-symbols]').click()");
+  await until("/^[A-Za-z0-9]{20}$/.test(document.querySelector('.made .secret')?.innerText)", "sin simbolos");
+  check((await bits()) < full && !(await run("return !!document.querySelector('[name=symbols]')")), "un interruptor quita los símbolos");
+  await fill("exclude", "aeiouAEIOU0123"); await sleep(250);
+  for (let i = 0; i < 15; i++) {
+    await click("Generar otra"); await sleep(40); await until("document.querySelector('.made .secret')");
+    if (/[aeiou0-3]/i.test(await made())) throw new Error("FALLO: aparece un carácter excluido");
+  }
+  check(true, "los caracteres excluidos no aparecen");
+  await run("document.querySelector('[name=use-symbols]').click()"); await until("document.querySelector('[name=symbols]')");
+  await shot("21-generador-opciones");
+  await fill("exclude", ""); await click("Frase de palabras");
   await until("document.querySelector('.made .secret')?.innerText.split('-').length===7"); await shot("11-generador");
   await click("Acerca de"); await has("victordargallo"); await has("La lista ha sido modificada");
   check(true, "«Acerca de» muestra las atribuciones"); await shot("12-acerca");

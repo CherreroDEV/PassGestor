@@ -20,6 +20,7 @@ pub struct PasswordRequest {
     digits: bool,
     symbols: String,
     exclude_ambiguous: bool,
+    exclude: String,
 }
 
 #[derive(Deserialize)]
@@ -69,6 +70,7 @@ pub fn generate_password(app: State<'_, App>, options: PasswordRequest) -> Reply
         digits: options.digits,
         symbols: options.symbols,
         exclude_ambiguous: options.exclude_ambiguous,
+        exclude: options.exclude,
         require_each: true,
     })?;
     Ok(made(&app, g))

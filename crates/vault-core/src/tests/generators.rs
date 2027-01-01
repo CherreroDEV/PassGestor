@@ -161,6 +161,56 @@ fn password_options_are_respected() {
 }
 
 #[test]
+fn excluded_characters_never_appear_and_entropy_stays_exact() {
+    let o = PasswordOptions { length: 32, exclude: "aeiouAEIOU0{}$ ñ".into(), ..Default::default() };
+    for _ in 0..300 {
+        let p = password(&o).unwrap();
+        assert!(!p.value.expose().contains(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O', 'U', '0', '{', '}', '$']));
+    }
+    // 21 mayusculas, 21 minusculas, 9 cifras y 29 simbolos.
+    let expected = entropy_for(&[21, 21, 9, 29], 32, true).unwrap();
+    assert_eq!(password_entropy(&o).unwrap(), expected);
+    assert!(expected < password_entropy(&PasswordOptions { length: 32, ..Default::default() }).unwrap());
+    // Repetir, o excluir lo que ya no se usa, no cambia nada.
+    let bits = |exclude: &str| password_entropy(&PasswordOptions { exclude: exclude.into(), ..Default::default() });
+    assert_eq!(bits("aaa"), bits("a"));
+    assert_eq!(bits("ñ€ "), bits(""));
+}
+
+/// Un conjunto excluido por completo deja de exigirse, en vez de impedir generar.
+#[test]
+fn excluding_a_whole_class_or_everything() {
+    let o = PasswordOptions { exclude: "0123456789".into(), symbols: String::new(), ..Default::default() };
+    for _ in 0..50 {
+        assert!(password(&o).unwrap().value.expose().bytes().all(|b| b.is_ascii_alphabetic()));
+    }
+    let digits = PasswordOptions { upper: false, lower: false, symbols: String::new(), ..Default::default() };
+    for exclude in ["0123456789", "012345678"] {
+        let r = password(&PasswordOptions { exclude: exclude.into(), ..digits.clone() });
+        assert!(matches!(r, Err(Error::InvalidInput(_))));
+    }
+    assert!(password(&PasswordOptions { exclude: "x".repeat(1025), ..Default::default() }).is_err());
+}
+
+#[test]
+fn restricted_alphabet_stays_uniform() {
+    let o = PasswordOptions {
+        length: 100,
+        require_each: false,
+        exclude: "aeiou".into(),
+        symbols: String::new(),
+        ..Default::default()
+    };
+    let mut counts = std::collections::BTreeMap::new();
+    for _ in 0..3000 {
+        password(&o).unwrap().value.expose().bytes().for_each(|b| *counts.entry(b).or_insert(0u32) += 1);
+    }
+    let counts: Vec<u32> = counts.into_values().collect();
+    assert_eq!(counts.len(), 57);
+    assert!(is_uniform(&counts), "chi2 = {}", chi_square(&counts));
+}
+
+#[test]
 fn passphrase_options_are_respected() {
     let o = PassphraseOptions { language: Language::English, words: 5, separator: '.', capitalize: true, number: true };
     for seed in 0..100 {
