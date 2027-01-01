@@ -47,7 +47,7 @@ Get-FileHash .\PassGestor_0.1.0_x64-setup.exe -Algorithm SHA256
 El resultado debe coincidir con la línea correspondiente de `SHA256SUMS.txt`. Con [GitHub CLI](https://cli.github.com) puedes comprobar también que el archivo se compiló en este repositorio:
 
 ```powershell
-gh attestation verify .\PassGestor_0.1.0_x64-setup.exe --repo PROPIETARIO/PassGestor
+gh attestation verify .\PassGestor_0.1.0_x64-setup.exe --repo CherreroDEV/PassGestor
 ```
 
 Si no coincide, no lo ejecutes. Si prefieres no fiarte de binarios ajenos, [compílalo tú](#compilar-desde-el-código).
@@ -133,6 +133,8 @@ pwsh tools/build-release.ps1
 
 La primera vez, este último paso descarga NSIS, WiX y WebView2. La conexión solo hace falta para compilar.
 
+La compilación del ejecutable es determinista: con las mismas herramientas, dos compilaciones en carpetas distintas del mismo equipo dieron archivos idénticos. Entre equipos puede variar si cambia la versión de MSVC, y los instaladores incluyen marcas de tiempo.
+
 ### Pruebas
 
 ```powershell
@@ -181,7 +183,7 @@ El código tiene licencia [MIT](LICENSE). Las dos listas de palabras tienen lice
 
 - **Cryptography:** Argon2id (128 MiB) derives a key that wraps a random data key; contents are sealed with XChaCha20-Poly1305 and the whole header is authenticated. It relies on RustCrypto libraries.
 - **Not externally audited.** It has an extensive test suite, but no independent expert has reviewed it. Keep a backup.
-- **Unsigned binaries:** Windows SmartScreen will warn you. Check downloads against `SHA256SUMS.txt`, or run `gh attestation verify <file> --repo OWNER/PassGestor`.
+- **Unsigned binaries:** Windows SmartScreen will warn you. Check downloads against `SHA256SUMS.txt`, or run `gh attestation verify <file> --repo CherreroDEV/PassGestor`.
 - **Out of scope:** malware on your machine, administrator access, memory inspection while unlocked, and weak master passwords.
 - **Verify the format yourself:** `node tools/verify_golden.mjs my.vault` opens a vault using OpenSSL only, with none of this project's code (Node.js 24.7+).
 - **Build:** install the Visual Studio C++ Build Tools, Rust and Node.js 26, then run `npm ci` and `npx tauri build --no-bundle`.
