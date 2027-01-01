@@ -3,14 +3,19 @@ use crate::rng::{self, Entropy};
 use crate::{Error, Result, Secret};
 use data_encoding::HEXLOWER;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
-pub const SCHEMA: u32 = 1;
+/// 1: todas las entradas eran inicios de sesion. 2: tipos discriminados en `data`.
+pub const SCHEMA: u32 = 2;
 pub const MAX_HISTORY: usize = 20;
 const MAX_ENTRIES: usize = 50_000;
 const MAX_ITEMS: usize = 100;
 const MAX_TEXT: usize = 4 * 1024;
 const MAX_NOTES: usize = 256 * 1024;
+/// Los JWT y las claves con formato propio superan con facilidad los 4 KiB.
+const MAX_TOKEN: usize = 64 * 1024;
+/// 31-12-9999: cabe sin perdida en las fechas de JavaScript.
+const MAX_DATE: u64 = 253_402_300_799;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Zeroize)]
 pub struct Id([u8; 16]);
@@ -82,21 +87,184 @@ impl Default for Security {
 pub struct Entry {
     pub id: Id,
     pub title: String,
-    pub username: String,
-    pub password: Secret,
-    #[zeroize(skip)]
-    pub password_origin: PasswordOrigin,
-    pub password_changed_at: u64,
-    pub urls: Vec<String>,
     pub category: String,
     pub tags: Vec<String>,
     pub notes: Secret,
     pub favorite: bool,
     pub created_at: u64,
     pub modified_at: u64,
-    pub totp: Option<TotpConfig>,
     pub custom: Vec<CustomField>,
+    pub data: EntryData,
+}
+
+/// Tipo de entrada. Para anadir uno basta una variante nueva y subir `SCHEMA`.
+///
+/// Se serializa como `{"api_key": {...}}`. Una etiqueta interna obligaria a serde
+/// a copiar los secretos en un buffer intermedio que no se pone a cero.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+#[serde(rename_all = "snake_case")]
+pub enum EntryData {
+    Login(Login),
+    ApiKey(ApiKey),
+    SecureNote(SecureNote),
+}
+
+impl Default for EntryData {
+    fn default() -> Self {
+        Self::Login(Login::default())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EntryKind {
+    Login,
+    ApiKey,
+    SecureNote,
+}
+
+impl EntryData {
+    pub fn kind(&self) -> EntryKind {
+        match self {
+            Self::Login(_) => EntryKind::Login,
+            Self::ApiKey(_) => EntryKind::ApiKey,
+            Self::SecureNote(_) => EntryKind::SecureNote,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+#[serde(deny_unknown_fields)]
+pub struct Login {
+    pub username: String,
+    pub password: Secret,
+    #[zeroize(skip)]
+    pub password_origin: PasswordOrigin,
+    pub password_changed_at: u64,
+    pub urls: Vec<String>,
+    pub totp: Option<TotpConfig>,
     pub history: Vec<OldPassword>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+#[serde(deny_unknown_fields)]
+pub struct ApiKey {
+    pub provider: String,
+    pub environment: Environment,
+    /// Nombre de variable de entorno; vacio si no se usa.
+    pub variable: String,
+    /// Identificador publico: client ID, key ID...
+    pub key_id: String,
+    pub secret: Secret,
+    /// Refresh token u otro token secundario; vacio si no existe.
+    pub refresh_token: Secret,
+    pub scopes: Vec<String>,
+    /// Instante Unix a partir del cual deja de ser valida.
+    pub expires_at: Option<u64>,
+    pub secret_changed_at: u64,
+    pub history: Vec<Rotation>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Zeroize)]
+#[serde(rename_all = "snake_case")]
+pub enum Environment {
+    #[default]
+    Dev,
+    Staging,
+    Prod,
+    Custom(String),
+}
+
+/// Credencial sustituida. Guarda tambien su identificador, que suele rotar con ella.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+#[serde(deny_unknown_fields)]
+pub struct Rotation {
+    pub key_id: String,
+    pub secret: Secret,
+    pub refresh_token: Secret,
+    pub replaced_at: u64,
+}
+
+/// Texto multilinea (PEM, codigos de recuperacion...), conservado byte a byte.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+#[serde(deny_unknown_fields)]
+pub struct SecureNote {
+    pub content: Secret,
+}
+
+impl ApiKey {
+    /// Linea `VARIABLE=secreto` lista para un archivo de entorno.
+    pub fn env_line(&self) -> Result<Secret> {
+        let secret = self.secret.expose();
+        check(!self.variable.is_empty() && !secret.is_empty(), "variable de entorno")?;
+        // Un salto de linea crearia otra asignacion o se ejecutaria al pegarlo en una terminal.
+        check(!secret.contains(|c: char| c.is_control()), "secreto multilinea")?;
+        let mut line = Zeroizing::new(String::with_capacity(self.variable.len() + 1 + secret.len()));
+        line.push_str(&self.variable);
+        line.push('=');
+        line.push_str(secret);
+        Ok(Secret::new(&line))
+    }
+
+    fn validate(&self) -> Result<()> {
+        check(short(&self.provider) && short(&self.key_id), "texto demasiado largo")?;
+        check(is_token(&self.secret) && is_token(&self.refresh_token), "token demasiado largo")?;
+        check(self.scopes.len() <= MAX_ITEMS && self.scopes.iter().all(|s| short(s)), "permisos")?;
+        check(self.variable.is_empty() || is_variable(&self.variable), "nombre de variable")?;
+        if let Environment::Custom(name) = &self.environment {
+            check(!name.trim().is_empty() && name.len() <= 64, "entorno")?;
+        }
+        check(self.expires_at.is_none_or(|t| t <= MAX_DATE), "caducidad")?;
+        check(self.history.len() <= MAX_HISTORY, "historial")?;
+        let valid = |r: &Rotation| short(&r.key_id) && is_token(&r.secret) && is_token(&r.refresh_token);
+        check(self.history.iter().all(valid), "historial")
+    }
+
+    fn track_changes(&mut self, old: &Self, now: u64) {
+        self.history.clone_from(&old.history);
+        self.secret_changed_at = if self.secret == old.secret { old.secret_changed_at } else { now };
+        let changed = self.secret != old.secret || self.refresh_token != old.refresh_token;
+        if changed && !(old.secret.is_empty() && old.refresh_token.is_empty()) {
+            self.history.insert(
+                0,
+                Rotation {
+                    key_id: old.key_id.clone(),
+                    secret: old.secret.clone(),
+                    refresh_token: old.refresh_token.clone(),
+                    replaced_at: now,
+                },
+            );
+            self.history.truncate(MAX_HISTORY);
+        }
+    }
+}
+
+impl Login {
+    fn validate(&self) -> Result<()> {
+        check(short(&self.username), "texto demasiado largo")?;
+        check(short(self.password.expose()), "contrasena demasiado larga")?;
+        check(self.urls.len() <= MAX_ITEMS && self.urls.iter().all(|s| short(s)), "url")?;
+        check(
+            self.history.len() <= MAX_HISTORY && self.history.iter().all(|h| short(h.password.expose())),
+            "historial",
+        )?;
+        if let PasswordOrigin::Generated { entropy_bits } = self.password_origin {
+            check(entropy_bits.is_finite() && entropy_bits >= 0.0, "entropia")?;
+        }
+        self.totp.as_ref().map_or(Ok(()), TotpConfig::validate)
+    }
+
+    fn track_changes(&mut self, old: &Self, now: u64) {
+        self.history.clone_from(&old.history);
+        self.password_changed_at = old.password_changed_at;
+        if self.password != old.password {
+            self.password_changed_at = now;
+            if !old.password.is_empty() {
+                self.history.insert(0, OldPassword { password: old.password.clone(), replaced_at: now });
+                self.history.truncate(MAX_HISTORY);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -167,29 +335,32 @@ impl Payload {
         entry.id = Id::random()?;
         entry.created_at = now;
         entry.modified_at = now;
-        entry.password_changed_at = now;
+        match &mut entry.data {
+            EntryData::Login(l) => l.password_changed_at = now,
+            EntryData::ApiKey(k) => k.secret_changed_at = now,
+            EntryData::SecureNote(_) => {}
+        }
         let id = entry.id;
         self.entries.push(entry);
         Ok(id)
     }
 
-    /// Modifica una entrada. Si cambia la contrasena, la anterior pasa al historial.
+    /// Modifica una entrada. Los secretos sustituidos pasan al historial, que
+    /// `edit` no puede alterar. El tipo de una entrada no cambia.
     pub fn update(&mut self, id: Id, now: u64, edit: impl FnOnce(&mut Entry)) -> Result<()> {
         let entry = self.entries.iter_mut().find(|e| e.id == id).ok_or(Error::NotFound)?;
-        let old = entry.password.clone();
-        let (created, changed) = (entry.created_at, entry.password_changed_at);
-        edit(entry);
-        entry.id = id;
-        entry.created_at = created;
-        entry.modified_at = now;
-        entry.password_changed_at = changed;
-        if entry.password != old {
-            entry.password_changed_at = now;
-            if !old.is_empty() {
-                entry.history.insert(0, OldPassword { password: old, replaced_at: now });
-                entry.history.truncate(MAX_HISTORY);
-            }
+        let mut next = entry.clone();
+        edit(&mut next);
+        next.id = id;
+        next.created_at = entry.created_at;
+        next.modified_at = now;
+        match (&mut next.data, &entry.data) {
+            (EntryData::Login(new), EntryData::Login(old)) => new.track_changes(old, now),
+            (EntryData::ApiKey(new), EntryData::ApiKey(old)) => new.track_changes(old, now),
+            (EntryData::SecureNote(_), EntryData::SecureNote(_)) => {}
+            _ => return Err(Error::InvalidInput("tipo de entrada")),
         }
+        *entry = next;
         Ok(())
     }
 
@@ -213,34 +384,43 @@ impl Payload {
 }
 
 impl Entry {
-    pub(crate) fn imported(title: &str) -> Self {
+    pub fn new(title: &str, data: EntryData) -> Self {
         let mut entry = Self::default();
         title.clone_into(&mut entry.title);
-        entry.password_origin = PasswordOrigin::Imported;
+        entry.data = data;
         entry
     }
 
     fn validate(&self) -> Result<()> {
-        let short = |s: &str| s.len() <= MAX_TEXT;
-        check([&self.title, &self.username, &self.category].iter().all(|s| short(s)), "texto demasiado largo")?;
-        check(short(self.password.expose()), "contrasena demasiado larga")?;
+        check(short(&self.title) && short(&self.category), "texto demasiado largo")?;
         check(self.notes.expose().len() <= MAX_NOTES, "notas demasiado largas")?;
-        check(self.urls.len() <= MAX_ITEMS && self.urls.iter().all(|s| short(s)), "url")?;
         check(self.tags.len() <= MAX_ITEMS && self.tags.iter().all(|s| short(s)), "etiquetas")?;
         check(self.custom.len() <= MAX_ITEMS, "campos personalizados")?;
         check(
             self.custom.iter().all(|c| short(&c.label) && c.value.expose().len() <= MAX_NOTES),
             "campo personalizado",
         )?;
-        check(
-            self.history.len() <= MAX_HISTORY && self.history.iter().all(|h| short(h.password.expose())),
-            "historial",
-        )?;
-        if let PasswordOrigin::Generated { entropy_bits } = self.password_origin {
-            check(entropy_bits.is_finite() && entropy_bits >= 0.0, "entropia")?;
+        match &self.data {
+            EntryData::Login(l) => l.validate(),
+            EntryData::ApiKey(k) => k.validate(),
+            EntryData::SecureNote(n) => check(n.content.expose().len() <= MAX_NOTES, "nota demasiado larga"),
         }
-        self.totp.as_ref().map_or(Ok(()), TotpConfig::validate)
     }
+}
+
+fn short(s: &str) -> bool {
+    s.len() <= MAX_TEXT
+}
+
+fn is_token(s: &Secret) -> bool {
+    s.expose().len() <= MAX_TOKEN
+}
+
+/// Nombre portable segun POSIX: letras, digitos y `_`, sin empezar por digito.
+fn is_variable(s: &str) -> bool {
+    s.len() <= 256
+        && !s.starts_with(|c: char| c.is_ascii_digit())
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 fn check(ok: bool, what: &'static str) -> Result<()> {

@@ -155,21 +155,29 @@ El relleno va cifrado, así que su contenido es irrelevante; lo que importa es l
 ### 2.7 Esquema lógico del payload (JSON)
 
 ```text
-Payload { schema: 1, revision: u64, name, created_at, modified_at,
+Payload { schema: 2, revision: u64, name, created_at, modified_at,
           security: { autolock_secs, clipboard_secs, lock_on_minimize, block_capture },
           entries: [Entry] }
 
-Entry   { id: 16 bytes hex, title, username, password*, password_origin, password_changed_at,
-          urls[], category, tags[], notes*, favorite, created_at, modified_at,
-          totp: { secret*, algorithm, digits, period }?,
+Entry   { id: 16 bytes hex, title, category, tags[], notes*, favorite, created_at, modified_at,
           custom: [{ id, label, value*, hidden }],
-          history: [{ password*, replaced_at }] }        máx. 20 por entrada
+          data: { login: Login } | { api_key: ApiKey } | { secure_note: { content* } } }
+
+Login   { username, password*, password_origin, password_changed_at, urls[],
+          totp: { secret*, algorithm, digits, period }?,
+          history: [{ password*, replaced_at }] }
+
+ApiKey  { provider, environment: dev | staging | prod | { custom: nombre }, variable, key_id,
+          secret*, refresh_token*, scopes[], expires_at?, secret_changed_at,
+          history: [{ key_id, secret*, refresh_token*, replaced_at }] }
+
+Los historiales guardan un máximo de 20 elementos.
 
 password_origin = Generated { entropy_bits } | Manual | Imported
 * = secreto: envuelto en SecretString, nunca incluido en listados
 ```
 
-Los ajustes de seguridad viven **dentro** del payload para que queden autenticados. Un `schema` superior al soportado provoca rechazo sin escribir. Los tiempos son segundos Unix.
+Los ajustes de seguridad viven **dentro** del payload para que queden autenticados. Un `schema` superior al soportado, un tipo de entrada o un campo desconocidos provocan rechazo sin escribir: es preferible no abrir a perder datos en silencio. El esquema 1, en el que todas las entradas eran inicios de sesión, se migra al abrir y se reescribe en el siguiente guardado. Los tiempos son segundos Unix.
 
 JSON, y no un formato binario, porque se parsea solo tras autenticar, ya forma parte del árbol de Tauri y facilita las migraciones. Contrapartida: `serde_json` puede dejar en el heap copias temporales de cadenas con escapes sin poner a cero.
 
@@ -247,7 +255,8 @@ El SHA-256 de ambas listas queda fijado en un test.
 ### 3.4 Auditoría de salud
 
 - **Reutilizadas:** comparación exacta en Rust.
-- **Antiguas:** según `password_changed_at`, umbral por defecto de 365 días.
+- **Antiguas:** contraseñas y tokens sin cambios en 365 días.
+- **Caducidad:** tokens caducados, y los que caducan en menos de 30 días, por orden de urgencia.
 - **Débiles:** si la app generó la contraseña, se usa su entropía exacta. Para las escritas o importadas **no existe entropía exacta**, porque se desconoce el proceso que las creó. Se usa `zxcvbn` y la interfaz lo etiqueta como «estimación».
 
 `zxcvbn` evalúa también la contraseña maestra: mínimo 12 caracteres y puntuación ≥ 3.
@@ -318,20 +327,23 @@ Reglas:
 - Los listados nunca contienen secretos; revelar es una llamada por campo.
 - Todos los argumentos se validan en Rust. Los errores son códigos cerrados, sin rutas ni detalles criptográficos.
 
-`FieldRef = password | notes | totp_secret | custom(id) | history(index)`
+`FieldRef = username | password | notes | key_id | secret | refresh_token | env_line | content | custom(id) | history(index) | history_refresh_token(index)`
+
+`env_line` es `VARIABLE=secreto`. Se rechaza si el secreto contiene caracteres de control: un salto de línea crearía otra asignación o se ejecutaría al pegarlo en una terminal. La semilla TOTP no se puede revelar.
 
 | Comando | Entrada | Salida | Estado |
 |---|---|---|---|
-| `app_status` | — | `{ state, vaultName?, portable }` | cualquiera |
+| `app_status` | — | `{ open, vaultName?, hasRecovery, lockReason?, portable, theme, version }` | cualquiera |
+| `theme_set` | `theme` | — | cualquiera |
 | `vault_list_recent` / `vault_forget_recent` | — / `ref` | `[{ ref, name }]` / — | cualquiera |
 | `vault_choose_existing` / `vault_choose_new` | — | `{ ref, name }?` | cualquiera |
 | `vault_create` | `ref, password, withRecovery` | `{ recoveryKey? }` | bloqueada |
-| `vault_unlock` | `ref, password` | `{ name, rollbackWarning }` | bloqueada |
+| `vault_unlock` | `ref, password` | `bool`: más antigua que la última vista | bloqueada |
 | `vault_recover` | `ref, recoveryKey, newPassword` | `{ recoveryKey }` | bloqueada |
 | `vault_lock` | — | — | abierta |
 | `vault_change_password` | `current, next` | `{ recoveryKey? }` | abierta |
 | `vault_set_recovery` | `password, enabled` | `{ recoveryKey? }` | abierta |
-| `vault_upgrade_kdf` | `password, m, t, p` | — | abierta |
+| `vault_upgrade_kdf` | `password, memoryMib, passes` | — | abierta |
 | `backup_list` / `backup_restore` | `ref` / `ref, backupId, password` | `[{ id, date }]` / — | bloqueada |
 | `backup_purge` | `password` | `{ deleted }` | abierta |
 | `entry_query` | `text, filter, sort` | `EntrySummary[]` | abierta |
@@ -340,18 +352,18 @@ Reglas:
 | `entry_save` | `id?, patch` (cada secreto: `keep` o `set`) | `{ id }` | abierta |
 | `entry_delete` | `id` | — | abierta |
 | `totp_code` | `id` | `{ code, remaining, period }` | abierta |
-| `clipboard_copy` | `id, FieldRef \| username \| totp` | `{ clearsIn }` | abierta |
-| `clipboard_copy_text` | `text` (generado o clave de recuperación) | `{ clearsIn }` | cualquiera |
+| `clipboard_copy` | `id, FieldRef?` (`null` = código TOTP) | segundos | abierta |
+| `clipboard_copy_text` | `text` ya visible en la interfaz | segundos | cualquiera |
 | `generate_password` / `generate_passphrase` | `options` | `{ value, entropyBits }` | cualquiera |
 | `password_strength` | `text` | `{ score, estimatedBits }` | cualquiera |
-| `health_report` | `maxAgeDays` | `{ reused[][], weak[], old[] }`, solo ids | abierta |
-| `import_open` | — | `{ token, format, count, warnings }?` | abierta |
-| `import_commit` / `import_cancel` | `token` | `{ added, skipped }` / — | abierta |
+| `health_report` | `maxAgeDays` | `{ reused[][], weak[], old[], expired[], expiring[] }`, solo ids | abierta |
+| `import_open` | — | `{ format, count, skipped, invalidTotp }?` | abierta |
+| `import_commit` / `import_cancel` | — | número de entradas / — | abierta |
 | `export_encrypted` | `currentPassword, exportPassword` | `{ name }?` | abierta |
 | `settings_get` / `settings_update` | — / `patch` | `Settings` | abierta |
 | `session_touch` | — (máx. 1 cada 5 s, por actividad real) | — | abierta |
 
-Eventos de Rust a la interfaz: `session://locked { reason }`, `session://lock-warning { seconds }`, `clipboard://cleared`. Ninguno transporta secretos.
+Eventos de Rust a la interfaz: `session-locked`, `lock-warning` (segundos) y `clipboard-cleared`. Ninguno transporta secretos.
 
 `clipboard_copy` lleva el secreto de Rust al portapapeles **sin pasar por JavaScript**: copiar es más seguro que revelar, y la interfaz lo favorecerá.
 
@@ -384,17 +396,18 @@ connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; fram
 | `browserExtensionsEnabled`, `zoomHotkeysEnabled` | `false` |
 | `contentProtected` | `true`, desactivable: excluye la ventana de capturas |
 | `freezePrototype`, `removeUnusedCommands` | `true` |
+| Variables `WEBVIEW2_*` del entorno | Eliminadas al arrancar: permitirían inyectar depuración remota |
 | Navegación y ventanas nuevas | Denegadas salvo el origen de la app |
 | Menú contextual y atajos del navegador | `browserAcceleratorKeys: false`; el menú, mediante `with_webview` o cancelando el evento en la interfaz |
-| Argumentos de Chromium | `--disable-background-networking --disable-component-update --disable-domain-reliability --disable-crash-reporter --disable-sync --no-pings`, conservando los `--disable-features` que `wry` pone por defecto |
+| Argumentos de Chromium | `--disable-background-networking --disable-component-update --disable-domain-reliability --disable-crash-reporter --disable-breakpad --disable-sync --no-pings --host-resolver-rules="MAP * ~NOTFOUND, EXCLUDE *.localhost"`, conservando los `--disable-features` que `wry` pone por defecto |
 
 Los argumentos son *best-effort*: Microsoft no garantiza su estabilidad. La prueba válida es la captura de tráfico de la Fase 4. Las URL de las entradas se copian; **no se abren**, porque abrirlas provocaría tráfico en otro programa.
 
 ### 4.7 Windows
 
-- **Portapapeles:** en una sola apertura se escriben `CF_UNICODETEXT`, `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory = 0` y `CanUploadToCloudClipboard = 0`. Al vencer, se borra si `GetClipboardSequenceNumber` no cambió; si cambió, se compara el contenido mediante SHA-256 con sal efímera y se borra solo si coincide. Si el proceso muere de forma abrupta, el secreto queda en el portapapeles.
+- **Portapapeles:** en una sola apertura se escriben `CF_UNICODETEXT`, `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory = 0` y `CanUploadToCloudClipboard = 0`. Al vencer, se compara el contenido mediante SHA-256 con sal efímera y se borra solo si coincide. Si el proceso muere de forma abrupta, el secreto queda en el portapapeles.
 - **Eventos:** ventana oculta de nivel superior con `WTSRegisterSessionNotification` (`WTS_SESSION_LOCK`) y `WM_POWERBROADCAST` (`PBT_APMSUSPEND`).
-- **Carga de DLL:** `SetDefaultDllDirectories`, para que la versión portable no cargue DLL plantadas en la carpeta de descargas. Se validará su compatibilidad con WebView2.
+- **Carga de DLL:** `SetDefaultDllDirectories`, y `/DEPENDENTLOADFLAG:0x800` en el enlazado, para que la versión portable no cargue DLL plantadas en la carpeta de descargas.
 - **Instancia única** mediante el plugin oficial.
 - **Instalación:** NSIS por usuario, sin administrador, y MSI. `webviewInstallMode: offlineInstaller`, que añade unos 127 MB y evita descargas al instalar.
 - **Portable:** `.exe` con un marcador `portable.flag` junto a él; la configuración se guarda en esa carpeta. Requiere WebView2 en el equipo, incluido en Windows 11.
@@ -469,9 +482,10 @@ Son **tres dependencias de ejecución**. Sin gestor de estado, router, kit de co
 
 ## 7. Comprobaciones aún pendientes
 
-Verificado ya: versiones publicadas, eliminación de `OsRng`, respaldo `postMessage`, opciones de ventana de Tauri, offsets, padding y fórmula de entropía.
+Verificado en la Fase 3 sobre la aplicación compilada (`tools/e2e.mjs`): IPC con `connect-src 'none'`, React con `freezePrototype`, `SetDefaultDllDirectories` con WebView2, e instalación npm con `ignore-scripts`. `tools/check-network.ps1` no observó conexiones en 35 s de muestreo.
+
+Verificado antes: versiones publicadas, eliminación de `OsRng`, respaldo `postMessage`, opciones de ventana de Tauri, offsets, padding y fórmula de entropía.
 
 Requiere código en ejecución y se comprobará en su fase:
 
-- **Fase 3:** IPC con `connect-src 'none'`; React con `freezePrototype`; compatibilidad de `SetDefaultDllDirectories`; instalación npm con `ignore-scripts`.
-- **Fase 4:** tráfico real de WebView2; reproducibilidad del `.exe` (los instaladores incluyen marcas de tiempo y no se prometen idénticos). Sin certificado de firma de código, SmartScreen mostrará un aviso al instalar.
+- **Fase 4:** eliminar del `.exe` las rutas del equipo de compilación, que incluyen el nombre de usuario, **antes de distribuirlo**; licencias de terceros incluidas en el binario; captura de tráfico real de WebView2; reproducibilidad del `.exe` (los instaladores incluyen marcas de tiempo y no se prometen idénticos). Sin certificado de firma de código, SmartScreen mostrará un aviso al instalar.

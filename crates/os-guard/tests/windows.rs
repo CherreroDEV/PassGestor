@@ -49,3 +49,22 @@ fn locations() {
 fn locking_an_invalid_region_fails_cleanly() {
     assert!(LockedRegion::new((std::ptr::null(), 32)).is_none());
 }
+
+#[test]
+fn system_events_are_delivered_synchronously() {
+    use os_guard::session_events::{SystemEvent, watch};
+    use std::sync::Mutex;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    let watcher = watch(move |e| sink.lock().unwrap().push(e)).unwrap();
+    // (mensaje, wParam): bloqueo, desbloqueo, suspension, reanudacion y fin de sesion.
+    for (message, wparam) in [(0x02B1, 7), (0x02B1, 8), (0x0218, 4), (0x0218, 7), (0x0011, 0)] {
+        // SAFETY: ventana valida; los mensajes no llevan punteros.
+        unsafe { SendMessageW(watcher.window as _, message, wparam, 0) };
+    }
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [SystemEvent::SessionLocked, SystemEvent::Suspending, SystemEvent::SessionEnding]
+    );
+}

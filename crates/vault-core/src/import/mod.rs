@@ -2,7 +2,7 @@
 mod bitwarden;
 mod csv_file;
 
-use crate::model::Entry;
+use crate::model::{CustomField, Entry, EntryData, Id, Login, PasswordOrigin, SecureNote, TotpConfig};
 use crate::{Error, Result};
 use serde::Serialize;
 
@@ -41,25 +41,32 @@ pub fn parse(data: &[u8]) -> Result<Import> {
 }
 
 /// Asigna el TOTP o, si no se entiende, lo conserva como campo oculto.
-fn set_totp(entry: &mut Entry, text: &str, invalid: &mut usize) -> Result<()> {
+fn set_totp(login: &mut Login, custom: &mut Vec<CustomField>, text: &str, invalid: &mut usize) -> Result<()> {
     if text.trim().is_empty() {
         return Ok(());
     }
-    match crate::model::TotpConfig::parse(text) {
-        Ok(config) => entry.totp = Some(config),
+    match TotpConfig::parse(text) {
+        Ok(config) => login.totp = Some(config),
         Err(_) => {
             *invalid += 1;
-            entry.custom.push(field("TOTP", text, true)?);
+            custom.push(field("TOTP", text, true)?);
         }
     }
     Ok(())
 }
 
-fn field(label: &str, value: &str, hidden: bool) -> Result<crate::model::CustomField> {
-    Ok(crate::model::CustomField {
-        id: crate::model::Id::random()?,
-        label: label.to_owned(),
-        value: crate::Secret::new(value),
-        hidden,
-    })
+fn imported_login() -> Login {
+    let mut login = Login::default();
+    login.password_origin = PasswordOrigin::Imported;
+    login
+}
+
+/// Una nota segura guarda su texto como contenido principal, no como anotacion.
+fn into_note(entry: &mut Entry) {
+    let content = std::mem::take(&mut entry.notes);
+    entry.data = EntryData::SecureNote(SecureNote { content });
+}
+
+fn field(label: &str, value: &str, hidden: bool) -> Result<CustomField> {
+    Ok(CustomField { id: Id::random()?, label: label.to_owned(), value: crate::Secret::new(value), hidden })
 }

@@ -1,14 +1,13 @@
 //! Ciclo de vida de una boveda abierta.
 use crate::crypto::{self, KdfParams};
 use crate::format::{HEADER_LEN, Header, MAX_CONTENT, SlotType, TAG_LEN, padded_len};
-use crate::model::{Payload, SCHEMA};
+use crate::model::Payload;
 use crate::rng::Entropy;
 use crate::storage::{self, Backup, Expect, VaultFs, VaultLock};
 use crate::strength::{check_master, normalize};
-use crate::{Error, Key32, RecoveryKey, Result, rng};
+use crate::{Error, Key32, RecoveryKey, Result, migrate, rng};
 use getrandom::SysRng;
 use secrecy::SecretString;
-use serde::Deserialize;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -327,15 +326,7 @@ pub(crate) fn open_with_dek(file: Vec<u8>, dek: &Key32) -> Result<(Header, Paylo
     let (len, rest) = data.split_first_chunk::<8>().ok_or(Error::MalformedPayload)?;
     let len = usize::try_from(u64::from_le_bytes(*len)).map_err(|_| Error::MalformedPayload)?;
     let json = rest.get(..len).ok_or(Error::MalformedPayload)?;
-    #[derive(Deserialize)]
-    struct Probe {
-        schema: u32,
-    }
-    let probe: Probe = serde_json::from_slice(json).map_err(|_| Error::MalformedPayload)?;
-    if probe.schema != SCHEMA {
-        return Err(Error::UnsupportedSchema);
-    }
-    let payload: Payload = serde_json::from_slice(json).map_err(|_| Error::MalformedPayload)?;
+    let payload = migrate::parse(json)?;
     payload.validate().map_err(|_| Error::MalformedPayload)?;
     Ok((header, payload))
 }

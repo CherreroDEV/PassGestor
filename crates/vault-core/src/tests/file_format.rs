@@ -2,7 +2,7 @@
 use super::*;
 use crate::crypto::{PRODUCTION_LIMITS, unwrap_dek};
 use crate::format::*;
-use crate::model::{Entry, Payload};
+use crate::model::Payload;
 use crate::vault::{new_keys, open_bytes, open_with_dek, seal};
 use crate::{Key32, RecoveryKey, Secret};
 use proptest::prelude::*;
@@ -19,7 +19,7 @@ struct Sample {
 static SAMPLE: LazyLock<Sample> = LazyLock::new(|| {
     let mut rng = SeededRng::new(7);
     let mut payload = Payload::new("Prueba", 1);
-    payload.add(Entry::imported("correo"), 1).unwrap();
+    payload.add(login("correo"), 1).unwrap();
     let (header, dek, recovery) = new_keys(&mut rng, [9; 16], &pw(PASSWORD), CHEAP, true).unwrap();
     let (header, file) = seal(&mut rng, &header, &dek, &payload).unwrap();
     Sample { file, header, dek, recovery: recovery.unwrap(), payload }
@@ -189,7 +189,7 @@ fn padding_hides_size_and_entry_count() {
     for count in [0, 1, 10, 50] {
         let mut p = Payload::new("x", 1);
         for _ in 0..count {
-            p.add(Entry::imported("entrada"), 1).unwrap();
+            p.add(login("entrada"), 1).unwrap();
         }
         for seed in 0..40 {
             let (_, f) = seal(&mut SeededRng::new(seed), &SAMPLE.header, &SAMPLE.dek, &p).unwrap();
@@ -205,7 +205,7 @@ fn padding_hides_size_and_entry_count() {
 #[test]
 fn newer_schema_and_unknown_fields_are_refused() {
     let mut p = SAMPLE.payload.clone();
-    p.schema = 2;
+    p.schema = crate::model::SCHEMA + 1;
     let (_, f) = seal(&mut SeededRng::new(1), &SAMPLE.header, &SAMPLE.dek, &p).unwrap();
     assert_eq!(open(&f, PASSWORD), Err(Error::UnsupportedSchema));
 }
@@ -221,8 +221,8 @@ fn wrong_slot_secret_does_not_cross_over() {
 
 #[test]
 fn secrets_never_appear_in_debug_output() {
-    let mut e = Entry::imported("t");
-    e.password = Secret::new("SUPERSECRETO");
+    let mut e = login("t");
+    login_mut(&mut e).password = Secret::new("SUPERSECRETO");
     e.notes = Secret::new("SUPERSECRETO");
     let text = format!("{e:?} {:?} {:?}", SAMPLE.dek, SAMPLE.recovery);
     assert!(text.contains("REDACTED") && !text.contains("SUPERSECRETO"));
@@ -253,10 +253,10 @@ proptest! {
     #[test]
     fn payload_round_trips(title in any::<String>(), secret in any::<String>(), notes in any::<String>(), bits in 0f64..1000.0, seed: u64) {
         let mut p = Payload::new("x", 1);
-        let mut e = Entry::imported(&title);
-        e.password = Secret::new(&secret);
+        let mut e = login(&title);
+        login_mut(&mut e).password = Secret::new(&secret);
         e.notes = Secret::new(&notes);
-        e.password_origin = crate::model::PasswordOrigin::Generated { entropy_bits: bits };
+        login_mut(&mut e).password_origin = crate::model::PasswordOrigin::Generated { entropy_bits: bits };
         p.add(e, 1).unwrap();
         let (_, f) = seal(&mut SeededRng::new(seed), &SAMPLE.header, &SAMPLE.dek, &p).unwrap();
         prop_assert_eq!(open_with_dek(f, &SAMPLE.dek).unwrap().1, p);

@@ -1,10 +1,12 @@
 #![allow(clippy::unwrap_used)]
+mod entry_types;
 mod features;
 mod file_format;
 mod generators;
 mod persistence;
 mod vectors;
 
+use crate::model::{Entry, EntryData, Login};
 use crate::rng::Entropy;
 use crate::storage::StdFs;
 use crate::{Error, KdfParams, Result, Session};
@@ -78,8 +80,27 @@ impl Fixture {
 /// Anade una entrada con ese titulo y guarda.
 pub fn add(session: &mut Session, title: &str) -> Result<()> {
     session.transact(|p| {
-        let mut e = crate::model::Entry::imported(title);
-        e.password = crate::Secret::new("pässwörd \"con\\escapes\" \u{1F511}");
+        let mut e = login(title);
+        login_mut(&mut e).password = crate::Secret::new("pässwörd \"con\\escapes\" \u{1F511}");
         p.add(e, 1).map(drop)
     })
+}
+
+/// Entrada de inicio de sesion vacia con ese titulo.
+pub fn login(title: &str) -> Entry {
+    Entry::new(title, EntryData::Login(Login::default()))
+}
+
+pub fn login_mut(e: &mut Entry) -> &mut Login {
+    match &mut e.data {
+        EntryData::Login(l) => l,
+        _ => panic!("no es un inicio de sesion"),
+    }
+}
+
+pub fn login_ref(e: &Entry) -> &Login {
+    match &e.data {
+        EntryData::Login(l) => l,
+        _ => panic!("no es un inicio de sesion"),
+    }
 }

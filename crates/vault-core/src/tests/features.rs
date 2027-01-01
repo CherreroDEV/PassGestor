@@ -33,9 +33,10 @@ fn payload_with(items: &[(&str, &str, PasswordOrigin, u64)]) -> (Payload, Vec<Id
     let ids = items
         .iter()
         .map(|(title, password, origin, at)| {
-            let mut e = Entry::imported(title);
-            e.password = Secret::new(password);
-            e.password_origin = *origin;
+            let mut e = login(title);
+            let l = login_mut(&mut e);
+            l.password = Secret::new(password);
+            l.password_origin = *origin;
             p.add(e, *at).unwrap()
         })
         .collect();
@@ -47,13 +48,17 @@ fn password_changes_go_to_history() {
     let (mut p, ids) = payload_with(&[("a", "v0", PasswordOrigin::Manual, 10)]);
     p.update(ids[0], 20, |e| e.title = "b".into()).unwrap();
     let e = p.entry(ids[0]).unwrap();
-    assert_eq!((e.history.len(), e.password_changed_at, e.modified_at, e.created_at), (0, 10, 20, 10));
+    assert_eq!(
+        (login_ref(e).history.len(), login_ref(e).password_changed_at, e.modified_at, e.created_at),
+        (0, 10, 20, 10)
+    );
     for i in 1..=25u64 {
-        p.update(ids[0], 20 + i, |e| e.password = Secret::new(&format!("v{i}"))).unwrap();
+        p.update(ids[0], 20 + i, |e| login_mut(e).password = Secret::new(&format!("v{i}"))).unwrap();
     }
     let e = p.entry(ids[0]).unwrap();
-    assert_eq!(e.history.len(), MAX_HISTORY);
-    assert_eq!((e.history[0].password.expose(), e.history[0].replaced_at, e.password_changed_at), ("v24", 45, 45));
+    let l = login_ref(e);
+    assert_eq!(l.history.len(), MAX_HISTORY);
+    assert_eq!((l.history[0].password.expose(), l.history[0].replaced_at, l.password_changed_at), ("v24", 45, 45));
     p.remove(ids[0]).unwrap();
     assert_eq!(p.remove(ids[0]), Err(Error::NotFound));
 }
@@ -64,7 +69,7 @@ fn invalid_content_is_never_saved() {
     let mut s = f.create();
     let before = f.bytes();
     let too_long = "x".repeat(5000);
-    assert!(s.transact(|p| p.add(Entry::imported(&too_long), 1)).is_err());
+    assert!(s.transact(|p| p.add(login(&too_long), 1)).is_err());
     assert!(
         s.transact(|p| {
             p.security.autolock_secs = 0;
@@ -101,7 +106,7 @@ fn search_ignores_case_and_accents_and_never_matches_secrets() {
         e.favorite = true;
         e.tags = vec!["trabajo".into()];
         e.notes = Secret::new("notaprivada");
-        e.urls = vec!["https://mail.example".into()];
+        login_mut(e).urls = vec!["https://mail.example".into()];
     })
     .unwrap();
     let find = |t: &str| search::query(&p, t, &search::Filter::default()).iter().map(|s| s.id).collect::<Vec<_>>();
@@ -157,12 +162,15 @@ fn bitwarden_json_import() {
     assert_eq!((r.format, r.entries.len(), r.skipped, r.invalid_totp), (Format::BitwardenJson, 3, 1, 1));
     let e = &r.entries[0];
     assert_eq!(
-        (e.title.as_str(), e.username.as_str(), e.category.as_str(), e.favorite),
+        (e.title.as_str(), login_ref(e).username.as_str(), e.category.as_str(), e.favorite),
         ("Correo", "ana", "Trabajo", true)
     );
-    assert_eq!((e.password.expose(), e.notes.expose(), e.urls[0].as_str()), ("p\"w\\1", "nota", "https://a.example"));
-    assert!(e.totp.is_some() && e.custom[0].hidden && !e.custom[1].hidden);
-    assert_eq!(e.history[0].password.expose(), "vieja");
+    assert_eq!(
+        (login_ref(e).password.expose(), e.notes.expose(), login_ref(e).urls[0].as_str()),
+        ("p\"w\\1", "nota", "https://a.example")
+    );
+    assert!(login_ref(e).totp.is_some() && e.custom[0].hidden && !e.custom[1].hidden);
+    assert_eq!(login_ref(e).history[0].password.expose(), "vieja");
     assert_eq!(r.entries[2].custom[0].value.expose(), "steam://ABC", "el TOTP no reconocido se conserva");
     assert_eq!(import::parse(br#"{"encrypted":true,"data":"x"}"#).unwrap_err(), Error::EncryptedImport);
 }
@@ -174,12 +182,12 @@ fn csv_imports() {
     let r = import::parse(keepassxc.as_bytes()).unwrap();
     assert_eq!((r.format, r.entries.len()), (Format::KeePassCsv, 1));
     let e = &r.entries[0];
-    assert_eq!((e.category.as_str(), e.password.expose()), ("Raiz/Banca", "a,\"b\"\nc"));
-    assert!(e.totp.is_some() && e.custom.is_empty());
+    assert_eq!((e.category.as_str(), login_ref(e).password.expose()), ("Raiz/Banca", "a,\"b\"\nc"));
+    assert!(login_ref(e).totp.is_some() && e.custom.is_empty());
 
     let keepass1 = b"\"Account\",\"Login Name\",\"Password\",\"Web Site\",\"Comments\",\"Extra\"\n\"Foro\",\"leo\",\"pw\",\"http://f.example\",\"c\",\"dato\"\n";
     let e = &import::parse(keepass1).unwrap().entries[0];
-    assert_eq!((e.title.as_str(), e.username.as_str(), e.notes.expose()), ("Foro", "leo", "c"));
+    assert_eq!((e.title.as_str(), login_ref(e).username.as_str(), e.notes.expose()), ("Foro", "leo", "c"));
     assert_eq!(
         (e.custom[0].label.as_str(), e.custom[0].value.expose()),
         ("Extra", "dato"),
@@ -192,7 +200,7 @@ T,1,login,Web,,\"PIN: 12\",0,\"https://a.example,https://b.example\",ana,pw,\n,,
     let r = import::parse(bitwarden).unwrap();
     assert_eq!((r.format, r.entries.len(), r.skipped), (Format::BitwardenCsv, 1, 1));
     assert_eq!(
-        (r.entries[0].urls.len(), r.entries[0].favorite, r.entries[0].custom[0].label.as_str()),
+        (login_ref(&r.entries[0]).urls.len(), r.entries[0].favorite, r.entries[0].custom[0].label.as_str()),
         (2, true, "PIN")
     );
 

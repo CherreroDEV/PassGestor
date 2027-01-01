@@ -5,7 +5,7 @@ import { argon2Sync, createDecipheriv, createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 const dir = new URL("../crates/vault-core/tests/data/", import.meta.url);
-const file = readFileSync(new URL("golden_v1.vault", dir));
+const load = (name) => readFileSync(new URL(name, dir));
 const password = Buffer.from("contraseña-de-referencia-nº1".normalize("NFC"));
 const recoveryText = readFileSync(new URL("golden_v1.recovery.txt", dir), "utf8").replaceAll("-", "").trim();
 
@@ -40,7 +40,7 @@ function xopen(key, nonce, aad, ciphertext, tag) {
 
 const ctx = (label) => Buffer.concat([Buffer.from(label)], 24);
 
-function open(offset, secret) {
+function open(file, offset, secret) {
   const slot = file.subarray(offset, offset + 128);
   const kek = argon2Sync("argon2id", {
     message: secret, nonce: slot.subarray(16, 48), tagLength: 32,
@@ -62,8 +62,16 @@ const digest = createHash("sha256").update("PassGestor/v1/recovery-check").updat
 const control = [...digest.subarray(0, 3)].map((b) => b.toString(2).padStart(8, "0")).join("").slice(0, 20);
 if (control !== bits.slice(160)) throw new Error("control de la clave de recuperacion incorrecto");
 
-for (const [name, payload] of [["contrasena", open(32, password)], ["recuperacion", open(160, recovery)]]) {
+const check = (ok, what) => { if (!ok) throw new Error(what); };
+const v1 = load("golden_v1.vault");
+for (const [name, payload] of [["contrasena", open(v1, 32, password)], ["recuperacion", open(v1, 160, recovery)]]) {
   const e = payload.entries[0];
-  if (payload.name !== "Referencia" || e.title !== "Correo" || e.password !== 'p"ñ\\1') throw new Error(name);
-  console.log(`OK (${name}): esquema ${payload.schema}, revision ${payload.revision}, ${payload.entries.length} entrada`);
+  check(payload.schema === 1 && e.title === "Correo" && e.password === 'p"ñ\\1', name);
+  console.log(`OK golden_v1.vault (${name}): esquema 1, ${payload.entries.length} entrada`);
 }
+const v2 = open(load("golden_v1_schema2.vault"), 32, password);
+const [login, key, note] = v2.entries.map((e) => e.data);
+check(v2.schema === 2 && login.login.password === 'p"ñ\\1', "inicio de sesion");
+check(key.api_key.secret === "clave-de-ejemplo" && key.api_key.environment === "prod", "clave de API");
+check(note.secure_note.content === "linea 1\nlinea 2\n", "nota segura");
+console.log(`OK golden_v1_schema2.vault (contrasena): esquema 2, ${v2.entries.length} entradas`);

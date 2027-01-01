@@ -1,5 +1,5 @@
-use super::{Format, Import, field, set_totp};
-use crate::model::Entry;
+use super::{Format, Import, field, imported_login, into_note, set_totp};
+use crate::model::{Entry, EntryData};
 use crate::{Error, Result, Secret};
 
 /// Campos reconocidos y los nombres de columna que los identifican.
@@ -52,23 +52,27 @@ pub(super) fn parse(data: &[u8]) -> Result<Import> {
 
     for record in reader.records() {
         let record = record.map_err(bad)?;
-        let mut entry = Entry::imported("");
-        let mut skip = false;
+        let mut entry = Entry::default();
+        let mut login = imported_login();
+        let (mut skip, mut note) = (false, false);
         for ((value, kind), name) in record.iter().zip(&columns).zip(&headers) {
             if value.is_empty() {
                 continue;
             }
             match kind {
                 Column::Title => value.clone_into(&mut entry.title),
-                Column::Username => value.clone_into(&mut entry.username),
-                Column::Password => entry.password = Secret::new(value),
-                Column::Url if bitwarden => entry.urls = value.split(',').map(str::to_owned).collect(),
-                Column::Url => entry.urls = vec![value.to_owned()],
+                Column::Username => value.clone_into(&mut login.username),
+                Column::Password => login.password = Secret::new(value),
+                Column::Url if bitwarden => login.urls = value.split(',').map(str::to_owned).collect(),
+                Column::Url => login.urls = vec![value.to_owned()],
                 Column::Notes => entry.notes = Secret::new(value),
                 Column::Category => value.clone_into(&mut entry.category),
-                Column::Totp => set_totp(&mut entry, value, &mut out.invalid_totp)?,
+                Column::Totp => set_totp(&mut login, &mut entry.custom, value, &mut out.invalid_totp)?,
                 Column::Favorite => entry.favorite = value == "1",
-                Column::Kind if bitwarden => skip = !matches!(value, "login" | "note"),
+                Column::Kind if bitwarden => {
+                    note = value == "note";
+                    skip = !note && value != "login";
+                }
                 Column::Fields if bitwarden => {
                     // "nombre: valor" por linea; el CSV no indica cuales eran ocultos.
                     for line in value.lines() {
@@ -83,6 +87,11 @@ pub(super) fn parse(data: &[u8]) -> Result<Import> {
         if skip {
             out.skipped += 1;
         } else {
+            if note {
+                into_note(&mut entry);
+            } else {
+                entry.data = EntryData::Login(login);
+            }
             out.entries.push(entry);
         }
     }

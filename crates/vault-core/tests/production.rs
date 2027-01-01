@@ -7,11 +7,12 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Instant;
-use vault_core::model::{Entry, PasswordOrigin, TotpConfig};
+use vault_core::model::{ApiKey, Entry, EntryData, Environment, Login, PasswordOrigin, SecureNote};
 use vault_core::storage::StdFs;
 use vault_core::{Error, KdfParams, RecoveryKey, Secret, Session};
 
 const GOLDEN: &[u8] = include_bytes!("data/golden_v1.vault");
+const GOLDEN_2: &[u8] = include_bytes!("data/golden_v1_schema2.vault");
 const GOLDEN_PASSWORD: &str = "contraseña-de-referencia-nº1";
 const GOLDEN_RECOVERY: &str = include_str!("data/golden_v1.recovery.txt");
 
@@ -38,8 +39,9 @@ fn golden_file_opens_with_password() {
     let p = s.payload();
     assert_eq!((p.name.as_str(), p.entries.len()), ("Referencia", 1));
     let e = &p.entries[0];
-    assert_eq!((e.title.as_str(), e.password.expose()), ("Correo", "p\"ñ\\1"));
-    assert_eq!(e.totp.as_ref().unwrap().code_at(59).unwrap().code.expose(), "94287082");
+    let EntryData::Login(login) = &e.data else { panic!("tipo inesperado") };
+    assert_eq!((e.title.as_str(), login.password.expose()), ("Correo", "p\"ñ\\1"));
+    assert_eq!(login.totp.as_ref().unwrap().code_at(59).unwrap().code.expose(), "94287082");
 }
 
 #[test]
@@ -119,24 +121,44 @@ fn unlock_time() {
     println!("desbloqueo (ms): min {} / mediana {} / max {}", ms[0], ms[7], ms[14]);
 }
 
+/// Esquema 2: los tres tipos de entrada.
 #[test]
-#[ignore = "regenera el archivo de referencia; solo si se publica un formato nuevo"]
+fn golden_file_with_all_entry_types_opens() {
+    let s = open_bytes(GOLDEN_2).unwrap();
+    let e = &s.payload().entries;
+    assert_eq!(e.len(), 3);
+    assert!(matches!(&e[0].data, EntryData::Login(l) if l.username == "ana"));
+    let EntryData::ApiKey(key) = &e[1].data else { panic!("tipo inesperado") };
+    assert_eq!(key.env_line().unwrap().expose(), "EJEMPLO_API_KEY=clave-de-ejemplo");
+    assert_eq!((&key.environment, key.expires_at), (&Environment::Prod, Some(2_000_000_000)));
+    assert!(matches!(&e[2].data, EntryData::SecureNote(n) if n.content.expose() == "linea 1\nlinea 2\n"));
+}
+
+#[test]
+#[ignore = "regenera el archivo de referencia; solo si se publica un esquema nuevo"]
 fn generate_golden_file() {
-    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
-    let path = data.join("golden_v1.vault");
-    assert!(!path.exists(), "borralo a mano si de verdad quieres regenerarlo");
-    let (mut s, key) =
-        Session::create(Arc::new(StdFs), &path, "Referencia", &pw(GOLDEN_PASSWORD), KdfParams::default(), true)
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/golden_v1_schema2.vault");
+    assert!(std::fs::metadata(&path).map_or(0, |m| m.len()) == 0, "borralo a mano si de verdad quieres regenerarlo");
+    let _ = std::fs::remove_file(&path);
+    let (mut s, _) =
+        Session::create(Arc::new(StdFs), &path, "Referencia 2", &pw(GOLDEN_PASSWORD), KdfParams::default(), false)
             .unwrap();
+    let mut login = Login::default();
+    "ana".clone_into(&mut login.username);
+    login.password = Secret::new("p\"ñ\\1");
+    login.password_origin = PasswordOrigin::Generated { entropy_bits: 130.925_867_010_866_23 };
+    let mut key = ApiKey::default();
+    "Ejemplo".clone_into(&mut key.provider);
+    "EJEMPLO_API_KEY".clone_into(&mut key.variable);
+    key.environment = Environment::Prod;
+    key.secret = Secret::new("clave-de-ejemplo");
+    key.expires_at = Some(2_000_000_000);
+    let note = SecureNote { content: Secret::new("linea 1\nlinea 2\n") };
     s.transact(|p| {
-        let mut e = Entry::default();
-        "Correo".clone_into(&mut e.title);
-        e.password = Secret::new("p\"ñ\\1");
-        e.password_origin = PasswordOrigin::Generated { entropy_bits: 130.925_867_010_866_23 };
-        e.totp = Some(TotpConfig::parse("otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8")?);
-        p.add(e, 1_700_000_000).map(drop)
+        p.add(Entry::new("Correo", EntryData::Login(login)), 1_700_000_000)?;
+        p.add(Entry::new("Ejemplo", EntryData::ApiKey(key)), 1_700_000_000)?;
+        p.add(Entry::new("Nota", EntryData::SecureNote(note)), 1_700_000_000)
     })
     .unwrap();
     s.purge_backups(&pw(GOLDEN_PASSWORD)).unwrap();
-    std::fs::write(data.join("golden_v1.recovery.txt"), key.unwrap().to_text().expose()).unwrap();
 }

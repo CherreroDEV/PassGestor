@@ -10,6 +10,7 @@ mod format;
 pub mod generator;
 pub mod health;
 pub mod import;
+mod migrate;
 pub mod model;
 mod rng;
 pub mod search;

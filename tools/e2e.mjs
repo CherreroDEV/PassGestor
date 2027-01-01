@@ -1,0 +1,293 @@
+// Prueba de extremo a extremo de la app real en Windows, sin dependencias.
+//   1. npm run e2e:build
+//   2. node tools/e2e.mjs [carpeta para capturas]
+// La compilacion `e2e` admite depuracion remota y sustituye dialogos y portapapeles.
+import { execFileSync, spawn } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const PORT = 9333;
+const PASSWORD = "caballo-correcto-grapa-bateria";
+const PEM = "-----BEGIN PRIVATE KEY-----\nlinea dos\n\n-----END PRIVATE KEY-----\n";
+const folder = mkdtempSync(join(tmpdir(), "passgestor-e2e-"));
+const shots = process.argv[2];
+if (shots) mkdirSync(shots, { recursive: true });
+const exe = join(folder, "passgestor.exe");
+copyFileSync(new URL("../src-tauri/target/e2e/release/passgestor.exe", import.meta.url), exe);
+writeFileSync(join(folder, "portable.flag"), "");
+const vaultFile = join(folder, "Prueba.vault");
+const dialog = (path) => writeFileSync(join(folder, "dialog.txt"), path);
+const clipboard = () => readFileSync(join(folder, "clipboard.txt"), "utf8");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const powershell = (code) => execFileSync("powershell", ["-NoProfile", "-Command", code], { encoding: "utf8" }).trim();
+
+const app = spawn(exe, {
+  env: { ...process.env, PASSGESTOR_E2E_FOLDER: folder, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` },
+  stdio: "ignore",
+});
+let passed = 0;
+const check = (ok, what) => {
+  if (!ok) throw new Error(`FALLO: ${what}`);
+  passed++;
+  console.log(`  ok  ${what}`);
+};
+
+let socket, seq = 0;
+const waiting = new Map();
+const violations = [];
+async function connect() {
+  for (let i = 0; i < 100; i++) {
+    try {
+      const pages = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
+      const page = pages.find((p) => p.type === "page" && p.url.startsWith("http://tauri.localhost"));
+      if (page) {
+        socket = new WebSocket(page.webSocketDebuggerUrl);
+        await new Promise((r, j) => { socket.onopen = r; socket.onerror = j; });
+        socket.onmessage = (m) => {
+          const d = JSON.parse(m.data);
+          if (d.id) { waiting.get(d.id)?.(d); waiting.delete(d.id); }
+          if (d.method === "Runtime.exceptionThrown") violations.push(d.params.exceptionDetails.exception?.description ?? d.params.exceptionDetails.text);
+        };
+        await send("Runtime.enable");
+        return;
+      }
+    } catch { /* aun no ha arrancado */ }
+    await sleep(100);
+  }
+  throw new Error("la app no responde");
+}
+const send = (method, params = {}) => new Promise((r) => {
+  const id = ++seq;
+  waiting.set(id, r);
+  socket.send(JSON.stringify({ id, method, params }));
+});
+async function run(code) {
+  const r = await send("Runtime.evaluate", { expression: `(async()=>{${code}})()`, awaitPromise: true, returnByValue: true });
+  if (r.result?.exceptionDetails) throw new Error(`${r.result.exceptionDetails.exception?.description}\n${code}`);
+  return r.result?.result?.value;
+}
+async function until(code, what) {
+  for (let i = 0; i < 80; i++) {
+    // Durante una recarga el contexto deja de existir un instante.
+    const ok = await Promise.race([run(`return !!(${code})`).catch(() => false), sleep(1000).then(() => false)]);
+    if (ok) return;
+    await sleep(100);
+  }
+  throw new Error(`no ocurre: ${what ?? code}\n${await run("return document.body.innerText").catch(() => "")}`);
+}
+const q = JSON.stringify;
+const click = (text, scope = "document") => run(`
+  const all=[...(${scope}).querySelectorAll('button,summary')].filter(b=>!b.disabled);
+  const b=all.find(b=>b.textContent.trim()===${q(text)}||b.getAttribute('aria-label')===${q(text)})??all.find(b=>b.textContent.includes(${q(text)}));
+  if(!b) throw new Error('sin boton: '+${q(text)}); b.click();`);
+const fill = (name, value) => run(`
+  const e=document.querySelector('[name=${q(name)}]'); if(!e) throw new Error('sin campo '+${q(name)});
+  const proto=e.tagName==='TEXTAREA'?HTMLTextAreaElement:e.tagName==='SELECT'?HTMLSelectElement:HTMLInputElement;
+  Object.getOwnPropertyDescriptor(proto.prototype,'value').set.call(e,${q(value)});
+  e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true}));`);
+const has = (text) => until(`document.body.innerText.includes(${q(text)})`, `texto «${text}»`);
+const lacks = async (text) => !(await run(`return document.documentElement.outerHTML.includes(${q(text)})||[...document.querySelectorAll('input,textarea')].some(e=>e.value.includes(${q(text)}))`));
+const shot = async (name) => {
+  if (!shots) return;
+  await sleep(250);
+  const r = await send("Page.captureScreenshot", { format: "png" });
+  writeFileSync(join(shots, `${name}.png`), Buffer.from(r.result.data, "base64"));
+};
+const unlock = async () => {
+  await until("document.querySelector('[name=password]')", "pantalla de bloqueo");
+  await fill("password", PASSWORD);
+  await click("Desbloquear");
+  await until("document.querySelector('.vault')", "boveda abierta");
+};
+const expiresIn = (days) => {
+  const d = new Date(Date.now() + days * 864e5);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+try {
+  await connect();
+  console.log("Creación");
+  await has("Crear bóveda");
+  await shot("01-inicio");
+  dialog(vaultFile);
+  await click("Crear bóveda");
+  await until("document.querySelector('[name=password2]')");
+  await fill("password", "corta"); await fill("password2", "corta"); await click("Crear bóveda");
+  await has("demasiado débil");
+  check(true, "rechaza una contraseña maestra débil");
+  await fill("password", PASSWORD); await fill("password2", "otra"); await click("Crear bóveda");
+  await has("no coinciden");
+  check(await run("return document.querySelector('[name=password]').value===''"), "vacía los campos al enviar");
+  await fill("password", PASSWORD); await fill("password2", PASSWORD);
+  await shot("02-crear");
+  await click("Crear bóveda");
+  await has("Guarda tu clave de recuperación");
+  const recovery = await run("return document.querySelector('.recovery').innerText.trim()");
+  check(/^([0-9A-Z]{4}-){8}[0-9A-Z]{4}$/.test(recovery), "muestra la clave de recuperación");
+  await shot("03-recuperacion");
+  await run("document.querySelector('dialog input').click()");
+  await sleep(50); await click("Continuar");
+  await until("document.querySelector('.vault')");
+  check(readdirSync(folder).includes("Prueba.vault.lock"), "bloquea el archivo mientras está abierta");
+
+  console.log("Entradas");
+  const create = async (kind) => { await click("Nueva entrada"); await until("document.querySelector('.kinds')"); await click(kind, "document.querySelector('.kinds')"); await until("document.querySelector('.editor')"); };
+  const save = async (title) => { await click("Guardar"); await until(`document.querySelector('.entry h1')?.innerText===${q(title)}`, `guardar ${title}`); };
+  await create("Contraseña");
+  await fill("title", "Correo"); await fill("username", "ana@example.com"); await fill("urls", "https://mail.example.com");
+  await fill("totp", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
+  await click("Generar"); await until("document.querySelector('dialog .secret')");
+  await shot("04-generar");
+  const generated = await run("return document.querySelector('dialog .secret').innerText");
+  await click("Usar esta contraseña"); await save("Correo");
+  await has("131 bits de entropía");
+  check(await lacks(generated), "el detalle no contiene la contraseña hasta revelarla");
+  await until("document.querySelector('.digits')");
+  check(/^\d{3} \d{3}$/.test(await run("return document.querySelector('.digits').innerText")), "muestra el código 2FA");
+  await click("Mostrar Contraseña"); await until("document.querySelector('.entry .secret')");
+  check((await run("return document.querySelector('.entry .secret').innerText")) === generated, "revela la contraseña generada");
+  await shot("05-login");
+  await click("Ocultar Contraseña");
+  await until("!document.querySelector('.entry .secret')");
+
+  await create("Clave de API o token");
+  await fill("title", "OpenAI"); await fill("provider", "OpenAI"); await fill("environment", "prod"); await fill("expiresAt", expiresIn(10));
+  await fill("keyId", "org-123"); await fill("secret", "sk-prueba-uno"); await fill("variable", "OPENAI_API_KEY");
+  await fill("refreshToken", "refresco-uno"); await fill("scopes", "chat:read, models");
+  await shot("06-editar-api");
+  await save("OpenAI");
+  check(await lacks("sk-prueba-uno"), "el token permanece oculto");
+  await click("Copiar VARIABLE=secreto"); await has("Copiado");
+  check(clipboard() === "OPENAI_API_KEY=sk-prueba-uno", "copia VARIABLE=secreto");
+  check(await lacks("sk-prueba-uno"), "copiar no expone el token a la interfaz");
+  await shot("07-api");
+  await run("[...document.querySelectorAll('.row')].find(r=>r.innerText.startsWith('Secreto')).querySelector('[aria-label=Copiar]').click()");
+  await sleep(300);
+  check(clipboard() === "sk-prueba-uno", "copia el secreto puro");
+  await click("Editar"); await until("document.querySelector('.editor')");
+  check((await run("return document.querySelector('[name=secret]').value")) === "", "editar no carga el token");
+  await fill("secret", "sk-prueba-dos"); await save("OpenAI");
+  await has("Rotaciones (1)"); await click("Rotaciones");
+  await run("document.querySelector('details [aria-label^=Mostrar]').click()");
+  await until("document.querySelector('details .secret')?.innerText==='sk-prueba-uno'", "rotación anterior");
+  check(true, "conserva el token anterior en las rotaciones");
+  await run("[...document.querySelectorAll('.row')].find(r=>r.innerText.startsWith('Token secundario')).querySelector('[aria-label=Copiar]').click()");
+  await sleep(300);
+  check(clipboard() === "refresco-uno", "editar sin tocar el token secundario lo conserva");
+
+  await create("Clave de API o token");
+  await fill("title", "Token viejo"); await fill("secret", "sk-prueba-dos"); await fill("environment", "custom"); await until("document.querySelector('[name=custom-environment]')");
+  await fill("custom-environment", "demo"); await fill("expiresAt", expiresIn(-3)); await save("Token viejo");
+  await has("Caducó el");
+
+  await create("Nota segura");
+  await fill("title", "Clave SSH"); await fill("content", PEM); await save("Clave SSH");
+  check(await lacks("BEGIN PRIVATE"), "la nota permanece oculta");
+  await click("Mostrar Contenido"); await until("document.querySelector('.entry pre')");
+  check((await run("return document.querySelector('.entry pre').textContent")) === PEM, "la nota conserva los saltos de línea");
+  await shot("08-nota");
+  await click("Editar"); await until(`document.querySelector('[name=content]')?.value===${q(PEM)}`, "carga la nota para editar");
+  await click("Bloquear"); // con una edición en curso
+  await until("document.querySelector('.lockscreen')", "bloqueo manual");
+  check(await lacks("BEGIN PRIVATE"), "bloquear borra la nota que se estaba editando");
+  check(!readdirSync(folder).includes("Prueba.vault.lock"), "libera el archivo al bloquear");
+  await shot("09-bloqueada");
+
+  console.log("Desbloqueo");
+  await fill("password", "incorrecta"); await click("Desbloquear"); await has("incorrecta");
+  check(true, "rechaza una contraseña incorrecta");
+  await unlock();
+  await click("Salud"); await has("Tokens caducados"); await has("Caducan en menos de 30 días"); await has("Secretos repetidos");
+  check(true, "la auditoría detecta caducados, próximos y repetidos");
+  await shot("10-salud");
+  await click("Generador"); await until("document.querySelector('.made .secret')"); await click("Frase de palabras");
+  await until("document.querySelector('.made .secret')?.innerText.split('-').length===7"); await shot("11-generador");
+  await click("Acerca de"); await has("victordargallo"); await has("La lista ha sido modificada");
+  check(true, "«Acerca de» muestra las atribuciones"); await shot("12-acerca");
+
+  console.log("Importación");
+  await click("Ajustes"); await has("Importar y exportar"); await shot("13-ajustes");
+  writeFileSync(join(folder, "datos.csv"), "Title,Username,Password\nImportada,leo,clave-importada\n");
+  dialog(join(folder, "datos.csv"));
+  await click("Importar de KeePass o Bitwarden"); await has("Revisa la importación"); await click("Importar", "document.querySelector('dialog')");
+  await has("sin cifrar"); await shot("14-importada");
+  check(true, "advierte de que hay que borrar el archivo importado");
+  await click("Entendido");
+  await run("const s=document.querySelector('select[class=\"\"],.settings select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(s,'30'); s.dispatchEvent(new Event('change',{bubbles:true}));");
+  await sleep(400);
+
+  console.log("Aislamiento");
+  const isolation = await run(`
+    const out={};
+    out.fetch=await fetch('https://example.com').then(()=>'PASA',()=>'bloqueado');
+    out.ipc=await fetch('http://ipc.localhost/app_status',{method:'POST'}).then(()=>'PASA',()=>'bloqueado');
+    out.image=await new Promise(r=>{const i=new Image();i.onload=()=>r('PASA');i.onerror=()=>r('bloqueado');i.src='https://example.com/x.png'});
+    out.socket=await new Promise(r=>{try{const w=new WebSocket('wss://example.com');w.onopen=()=>r('PASA');w.onerror=()=>r('bloqueado')}catch{r('bloqueado')}});
+    out.inline=(()=>{const s=document.createElement('script');s.textContent='window.__x=1';document.head.append(s);return window.__x?'PASA':'bloqueado'})();
+    out.popup=window.open('https://example.com')===null?'bloqueado':'PASA';
+    out.storage=localStorage.length+sessionStorage.length+document.cookie.length;
+    out.global=typeof window.__TAURI__;
+    const call=(c,a)=>window.__TAURI_INTERNALS__.invoke(c,a).then(()=>'PASA',()=>'denegado');
+    out.core=await call('plugin:window|set_title',{label:'main',value:'x'});
+    out.path=await call('plugin:path|resolve_directory',{directory:1});
+    out.emit=await call('plugin:event|emit',{event:'x'});
+    out.type=await call('vault_unlock',{reference:'C:\\\\x.vault',password:'x'});
+    return out;`);
+  for (const k of ["fetch", "ipc", "image", "socket", "inline", "popup"]) check(isolation[k] === "bloqueado", `bloqueado: ${k}`);
+  for (const k of ["core", "path", "emit", "type"]) check(isolation[k] === "denegado", `IPC denegado: ${k}`);
+  check(isolation.storage === 0 && isolation.global === "undefined", "sin almacenamiento del navegador ni API global");
+  await run("setTimeout(()=>{location.href='https://example.com/'},0)"); await sleep(800);
+  check((await run("return location.host")) === "tauri.localhost", "no se puede navegar fuera de la app");
+
+  console.log("Bloqueo automático");
+  await click("Todo"); await click("Correo"); await has("ana@example.com"); await shot("15-todo");
+  const idle = Date.now();
+  for (let i = 0; i < 45 && !(await run("return !!document.querySelector('.toast.warning')").catch(() => false)); i++) await sleep(1000);
+  await shot("16-aviso");
+  for (let i = 0; i < 25 && !(await run("return !!document.querySelector('.lockscreen')").catch(() => false)); i++) await sleep(1000);
+  await has("Se bloqueó por inactividad");
+  check(Date.now() - idle > 20_000, "se bloquea por inactividad, con aviso previo");
+  await unlock();
+  const win32 = `Add-Type -Name W -Namespace N -MemberDefinition '[DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string c,string t);[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h,int n);[DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr h,uint m,IntPtr w,IntPtr l);[DllImport("user32.dll")] public static extern bool GetWindowDisplayAffinity(IntPtr h,out uint a);';`;
+  const main = `(Get-Process -Id ${app.pid}).MainWindowHandle`;
+  check(powershell(`${win32} $a=0; [void][N.W]::GetWindowDisplayAffinity(${main},[ref]$a); $a`) === "17", "la ventana queda excluida de las capturas");
+  powershell(`${win32} $h=${main}; [void][N.W]::ShowWindow($h,6); Start-Sleep -Milliseconds 900; [void][N.W]::ShowWindow($h,9)`);
+  await has("Se bloqueó al minimizar");
+  check(true, "se bloquea al minimizar");
+  await unlock();
+  powershell(`${win32} [void][N.W]::SendMessageW([N.W]::FindWindowW('PassGestorSessionEvents','PassGestorSessionEvents'),0x2B1,[IntPtr]7,[IntPtr]0)`);
+  await has("junto con Windows");
+  check(true, "se bloquea con la sesión de Windows");
+
+  console.log("Recuperación y portapapeles");
+  await click("He olvidado la contraseña"); await until("document.querySelector('[name=key]')");
+  await fill("key", recovery.toLowerCase()); await fill("password", `${PASSWORD}-2`); await fill("password2", `${PASSWORD}-2`);
+  await click("Recuperar bóveda"); await has("Guarda tu clave de recuperación");
+  check((await run("return document.querySelector('.recovery').innerText.trim()")) !== recovery, "recuperar emite una clave nueva");
+  await run("document.querySelector('dialog input').click()"); await sleep(50); await click("Continuar"); await until("document.querySelector('.vault')");
+  await click("Importada"); await has("leo");
+  await run("[...document.querySelectorAll('.row')].find(r=>r.innerText.startsWith('Contraseña')).querySelector('[aria-label=Copiar]').click()");
+  await sleep(300); check(clipboard() === "clave-importada", "copia una contraseña importada");
+  await sleep(20_500); check(clipboard() === "", "el portapapeles se borra a los 20 s");
+  await click("Ajustes"); await until("document.querySelector('.settings')");
+  await run("const s=[...document.querySelectorAll('.settings select')].at(-1); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(s,'light'); s.dispatchEvent(new Event('change',{bubbles:true}));");
+  await until("document.documentElement.dataset.theme==='light'"); await click("Claves de API"); await click("OpenAI"); await has("org-123"); await shot("17-claro");
+  const raw = readFileSync(vaultFile);
+  check(!["Importada", "OpenAI", "sk-prueba", "PRIVATE"].some((t) => raw.includes(t)), "el archivo no contiene texto legible");
+  check(!/sk-prueba|clave-importada|ana@/.test(readFileSync(join(folder, "PassGestorData", "settings.json"), "utf8")), "la configuración no contiene datos de la bóveda");
+  check(violations.length === 0, `sin excepciones en la interfaz ${violations.join("\n")}`);
+  powershell(`(Get-Process -Id ${app.pid}).CloseMainWindow() | Out-Null`);
+  for (let i = 0; i < 50 && app.exitCode === null; i++) await sleep(100);
+  check(app.exitCode === 0 && !readdirSync(folder).includes("Prueba.vault.lock"), "cierra limpiamente");
+  console.log(`\n${passed} comprobaciones superadas`);
+} catch (e) {
+  console.error(e.message);
+  await shot("fallo").catch(() => {});
+  process.exitCode = 1;
+} finally {
+  socket?.close();
+  if (app.exitCode === null) app.kill();
+  await sleep(1500);
+  rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+}
