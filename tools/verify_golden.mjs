@@ -90,6 +90,11 @@ if (process.argv[2]) {
   for (const e of payload.entries) { const kind = Object.keys(e.data ?? { login: 0 })[0]; count[kind] = (count[kind] ?? 0) + 1; }
   console.log(`OK: cabecera y contenido auténticos. Esquema ${payload.schema}, revisión ${payload.revision}`);
   console.log(`Entradas: ${payload.entries.length}`, count);
+  if (payload.groups) {
+    const ids = new Set(payload.groups.map((g) => g.id));
+    const links = payload.entries.flatMap((e) => e.groups);
+    console.log(`Grupos: ${ids.size}, con ${links.length} asignaciones${links.every((g) => ids.has(g)) ? "" : " (alguna apunta a un grupo inexistente)"}`);
+  }
   process.exit(0);
 }
 
@@ -113,3 +118,11 @@ check(v2.schema === 2 && login.login.password === 'p"ñ\\1', "inicio de sesion")
 check(key.api_key.secret === "clave-de-ejemplo" && key.api_key.environment === "prod", "clave de API");
 check(note.secure_note.content === "linea 1\nlinea 2\n", "nota segura");
 console.log(`OK golden_v1_schema2.vault (contrasena): esquema 2, ${v2.entries.length} entradas`);
+const v3 = open(load("golden_v1_schema3.vault"), 32, password);
+const [project, account] = v3.groups;
+check(v3.schema === 3 && project.name === "Proyecto" && project.color === "teal" && account.name === "Cuenta personal", "grupos");
+check(JSON.stringify(v3.entries.map((e) => e.groups)) === JSON.stringify([[project.id, account.id], [project.id], []]), "asignaciones");
+// Nada de lo anterior puede leerse en el archivo cifrado.
+const raw = load("golden_v1_schema3.vault");
+check(["Proyecto", "Cuenta personal", "Web de ejemplo", "ana@example.com", project.id].every((t) => !raw.includes(t)), "grupos en claro");
+console.log(`OK golden_v1_schema3.vault (contrasena): esquema 3, ${v3.groups.length} grupos, ${v3.entries.length} entradas`);

@@ -2,8 +2,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ERRORS, message } from "./ipc";
-import { charClass, dateToExpiry, expiry, expiryToDate, splitList } from "./util";
+import { COLORS, ERRORS, message } from "./ipc";
+import { charClass, dateToExpiry, expiry, expiryToDate, move, splitList } from "./util";
 
 const root = join(import.meta.dirname, "..", "..");
 const read = (p: string) => readFileSync(join(root, p), "utf8");
@@ -35,6 +35,17 @@ describe("contrato con Rust", () => {
     const codes = new Set([...names(block, /=> (?:\{\s*)?"(\w+)"/g), ...names(block, /code: "(\w+)"/g)]);
     expect(Object.keys(ERRORS).sort()).toEqual([...codes].sort());
   });
+  it("los colores de grupo coinciden y todos tienen estilo", () => {
+    const model = read("crates/vault-core/src/model.rs");
+    const body = model.slice(model.indexOf("pub enum GroupColor {")).split("}")[0]!;
+    expect([...body.matchAll(/^ {4}([A-Z]\w+),$/gm)].map((m) => m[1]!.toLowerCase())).toEqual([...COLORS]);
+    for (const c of COLORS) expect(read("ui/src/styles.css")).toContain(`.dot.${c} {`);
+  });
+  it("los filtros que envía la interfaz existen en Rust", () => {
+    const rust = read("crates/vault-core/src/search.rs").split("pub struct Filter {")[1]!.split("\n}")[0]!;
+    const ui = read("ui/src/ipc.ts").split("export interface Filter {")[1]!.split("}")[0]!;
+    expect(names(ui, /^ {2}(\w+)\?:/gm)).toEqual(names(rust, /pub (\w+):/g));
+  });
   it("explica los errores sin exponer detalles internos", () => {
     expect(message({ code: "invalid_input", detail: "url" })).toBe("Hay un dato no válido: url.");
     expect(message(new Error("C:\\secreto"))).toBe("Ha ocurrido un error inesperado.");
@@ -63,6 +74,11 @@ describe("utilidades", () => {
     expect(expiry(now + 30 * day - 1, now).state).toBe("soon");
     expect(expiry(now + 30 * day, now).state).toBe("ok");
     expect(expiry(now + day, now).text).toBe("Caduca en 1 día");
+  });
+  it("reordena una posición y respeta los extremos", () => {
+    expect(move(["a", "b", "c"], 1, -1)).toEqual(["b", "a", "c"]);
+    expect(move(["a", "b", "c"], 1, 1)).toEqual(["a", "c", "b"]);
+    for (const [from, step] of [[0, -1], [2, 1], [-1, 1], [5, -1]] as const) expect(move(["a", "b", "c"], from, step)).toBeNull();
   });
   it("separa listas y clasifica caracteres", () => {
     expect(splitList(" a, b\n\nc ,")).toEqual(["a", "b", "c"]);

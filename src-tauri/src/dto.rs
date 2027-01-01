@@ -59,6 +59,7 @@ pub struct Detail {
     created_at: u64,
     modified_at: u64,
     custom: Vec<CustomDetail>,
+    groups: Vec<Id>,
     data: DataDetail,
 }
 
@@ -167,6 +168,7 @@ impl From<&Entry> for Detail {
                 .iter()
                 .map(|c| CustomDetail { id: c.id, label: c.label.clone(), hidden: c.hidden, value: visible(c) })
                 .collect(),
+            groups: e.groups.clone(),
             data,
         }
     }
@@ -232,6 +234,7 @@ pub struct Patch {
     favorite: bool,
     notes: Option<Secret>,
     custom: Vec<CustomPatch>,
+    groups: Vec<Id>,
     data: DataPatch,
 }
 
@@ -358,6 +361,7 @@ impl Patch {
         e.favorite = self.favorite;
         set(&mut e.notes, self.notes);
         e.custom = custom;
+        e.groups = self.groups;
         Ok(())
     }
 }
@@ -369,7 +373,7 @@ mod tests {
     use vault_core::model::PasswordOrigin::Manual;
 
     fn patch(data: serde_json::Value) -> Patch {
-        let base = json!({"title":" T ","category":"c","tags":["a"," a ",""],"favorite":false,"notes":"NOTASECRETA",
+        let base = json!({"title":" T ","category":"c","tags":["a"," a ",""],"favorite":false,"notes":"NOTASECRETA","groups":[],
             "custom":[{"id":null,"label":"PIN","hidden":true,"value":"CAMPOSECRETO"},{"id":null,"label":"Plan","hidden":false,"value":"pro"}],
             "data":data});
         serde_json::from_value(base).expect("patch")
@@ -404,7 +408,7 @@ mod tests {
     fn null_keeps_the_current_secret() {
         let mut e = entry(api());
         let id = e.custom[0].id;
-        let keep = json!({"title":"Nuevo","category":"","tags":[],"favorite":true,"notes":null,
+        let keep = json!({"title":"Nuevo","category":"","tags":[],"favorite":true,"notes":null,"groups":["000102030405060708090a0b0c0d0e0f"],
             "custom":[{"id":id,"label":"PIN2","hidden":true,"value":null}],
             "data":{"api_key":{"provider":"P","environment":{"custom":"qa"},"variable":"","keyId":"","secret":null,"refreshToken":"","scopes":[],"expiresAt":null}}});
         serde_json::from_value::<Patch>(keep).expect("patch").apply(&mut e, Manual).expect("aplicar");
@@ -415,6 +419,7 @@ mod tests {
         assert_eq!(read(Field::Custom { id: id.to_string() }).as_deref(), Ok("CAMPOSECRETO"));
         assert!(read(Field::EnvLine).is_err(), "sin variable");
         assert_eq!((e.title.as_str(), e.custom.len()), ("Nuevo", 1));
+        assert_eq!(e.groups, [Id::parse("000102030405060708090a0b0c0d0e0f").expect("id")]);
     }
 
     #[test]

@@ -45,3 +45,12 @@ export const charClass = (c: string): "digit" | "symbol" | "letter" =>
   /\d/.test(c) ? "digit" : /\p{L}/u.test(c) ? "letter" : "symbol";
 
 export const nowSecs = (): number => Math.floor(Date.now() / 1000);
+
+/** Mueve un elemento una posición; devuelve `null` si ya está en el extremo. */
+export function move<T>(list: T[], from: number, step: -1 | 1): T[] | null {
+  const to = from + step;
+  if (from < 0 || from >= list.length || to < 0 || to >= list.length) return null;
+  const next = [...list];
+  [next[from], next[to]] = [next[to]!, next[from]!];
+  return next;
+}

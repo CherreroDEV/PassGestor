@@ -3,13 +3,17 @@ use crate::rng::{self, Entropy};
 use crate::{Error, Result, Secret};
 use data_encoding::HEXLOWER;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+use std::collections::HashSet;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 /// 1: todas las entradas eran inicios de sesion. 2: tipos discriminados en `data`.
-pub const SCHEMA: u32 = 2;
+/// 3: grupos.
+pub const SCHEMA: u32 = 3;
 pub const MAX_HISTORY: usize = 20;
 const MAX_ENTRIES: usize = 50_000;
 const MAX_ITEMS: usize = 100;
+pub const MAX_GROUPS: usize = 500;
+const MAX_GROUP_NAME: usize = 200;
 const MAX_TEXT: usize = 4 * 1024;
 const MAX_NOTES: usize = 256 * 1024;
 /// Los JWT y las claves con formato propio superan con facilidad los 4 KiB.
@@ -64,7 +68,35 @@ pub struct Payload {
     pub created_at: u64,
     pub modified_at: u64,
     pub security: Security,
+    /// El orden de la lista es el que elige el usuario.
+    pub groups: Vec<Group>,
     pub entries: Vec<Entry>,
+}
+
+/// Coleccion de entradas. La pertenencia se guarda en cada entrada, asi que
+/// una misma entrada puede estar en varios grupos sin duplicarse.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+#[serde(deny_unknown_fields)]
+pub struct Group {
+    pub id: Id,
+    pub name: String,
+    pub description: String,
+    #[zeroize(skip)]
+    pub color: GroupColor,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupColor {
+    #[default]
+    None,
+    Red,
+    Orange,
+    Green,
+    Teal,
+    Blue,
+    Purple,
+    Pink,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Zeroize)]
@@ -94,6 +126,8 @@ pub struct Entry {
     pub created_at: u64,
     pub modified_at: u64,
     pub custom: Vec<CustomField>,
+    /// Grupos a los que pertenece; sin repetidos y todos existentes.
+    pub groups: Vec<Id>,
     pub data: EntryData,
 }
 
@@ -322,6 +356,7 @@ impl Payload {
             created_at: now,
             modified_at: now,
             security: Security::default(),
+            groups: Vec::new(),
             entries: Vec::new(),
         }
     }
@@ -370,15 +405,76 @@ impl Payload {
         Ok(())
     }
 
+    /// Crea un grupo al final de la lista.
+    pub fn add_group(&mut self, name: &str, description: &str, color: GroupColor) -> Result<Id> {
+        let id = Id::random()?;
+        let name = self.group_name(name, None)?;
+        self.groups.push(Group { id, name, description: description.trim().to_owned(), color });
+        Ok(id)
+    }
+
+    pub fn update_group(&mut self, id: Id, name: &str, description: &str, color: GroupColor) -> Result<()> {
+        let name = self.group_name(name, Some(id))?;
+        let group = self.groups.iter_mut().find(|g| g.id == id).ok_or(Error::NotFound)?;
+        group.name = name;
+        description.trim().clone_into(&mut group.description);
+        group.color = color;
+        Ok(())
+    }
+
+    /// Elimina el grupo y su asociacion. Las entradas se conservan siempre.
+    pub fn remove_group(&mut self, id: Id) -> Result<()> {
+        let at = self.groups.iter().position(|g| g.id == id).ok_or(Error::NotFound)?;
+        self.groups.remove(at);
+        self.entries.iter_mut().for_each(|e| e.groups.retain(|g| *g != id));
+        Ok(())
+    }
+
+    /// `order` debe contener todos los grupos exactamente una vez.
+    pub fn reorder_groups(&mut self, order: &[Id]) -> Result<()> {
+        let bad = Error::InvalidInput("orden de grupos");
+        if order.len() != self.groups.len() || has_duplicates(order) {
+            return Err(bad);
+        }
+        let position = |g: &Group| order.iter().position(|id| *id == g.id);
+        if self.groups.iter().any(|g| position(g).is_none()) {
+            return Err(bad);
+        }
+        self.groups.sort_by_key(position);
+        Ok(())
+    }
+
+    /// Sustituye los grupos de una entrada. Organizar no cuenta como modificarla.
+    pub fn set_entry_groups(&mut self, id: Id, groups: Vec<Id>) -> Result<()> {
+        let entry = self.entries.iter_mut().find(|e| e.id == id).ok_or(Error::NotFound)?;
+        entry.groups = groups;
+        Ok(())
+    }
+
+    fn group_name(&self, name: &str, own: Option<Id>) -> Result<String> {
+        let name = name.trim();
+        check(!name.is_empty() && name.len() <= MAX_GROUP_NAME, "nombre del grupo")?;
+        let same = |g: &Group| Some(g.id) != own && g.name.to_lowercase() == name.to_lowercase();
+        check(!self.groups.iter().any(same), "ya existe un grupo con ese nombre")?;
+        Ok(name.to_owned())
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
         let s = &self.security;
         check((30..=3600).contains(&s.autolock_secs), "bloqueo automatico")?;
         check((5..=120).contains(&s.clipboard_secs), "tiempo de portapapeles")?;
         check(self.name.len() <= MAX_TEXT, "nombre")?;
         check(self.entries.len() <= MAX_ENTRIES, "numero de entradas")?;
-        let mut ids: Vec<Id> = self.entries.iter().map(|e| e.id).collect();
-        ids.sort_unstable();
-        check(ids.windows(2).all(|w| w[0] != w[1]), "id duplicado")?;
+        let ids: Vec<Id> = self.entries.iter().map(|e| e.id).collect();
+        check(!has_duplicates(&ids), "id duplicado")?;
+        check(self.groups.len() <= MAX_GROUPS, "numero de grupos")?;
+        let groups: Vec<Id> = self.groups.iter().map(|g| g.id).collect();
+        check(!has_duplicates(&groups), "id duplicado")?;
+        let named = |g: &Group| !g.name.trim().is_empty() && g.name.len() <= MAX_GROUP_NAME && short(&g.description);
+        check(self.groups.iter().all(named), "grupo")?;
+        let known: HashSet<Id> = groups.into_iter().collect();
+        let linked = |e: &Entry| !has_duplicates(&e.groups) && e.groups.iter().all(|g| known.contains(g));
+        check(self.entries.iter().all(linked), "grupos de la entrada")?;
         self.entries.iter().try_for_each(Entry::validate)
     }
 }
@@ -406,6 +502,11 @@ impl Entry {
             EntryData::SecureNote(n) => check(n.content.expose().len() <= MAX_NOTES, "nota demasiado larga"),
         }
     }
+}
+
+fn has_duplicates(ids: &[Id]) -> bool {
+    let mut seen = HashSet::new();
+    !ids.iter().all(|id| seen.insert(*id))
 }
 
 fn short(s: &str) -> bool {

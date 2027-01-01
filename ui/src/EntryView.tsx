@@ -1,5 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
-import { api, type Detail, type Field, message, type Past } from "./ipc";
+import { AssignDialog, Dot } from "./Groups";
+import { api, type Detail, type Field, type Group, message, type Past } from "./ipc";
 import { Dial, Dialog, Icon, Problem, SecretText, useAction } from "./ui";
 import { environmentName, expiry, formatDate, nowSecs } from "./util";
 import type { Shared } from "./Vault";
@@ -9,9 +10,11 @@ const REVEAL_MS = 30_000;
 
 type Actions = Shared & { id: string };
 
-export function EntryView(props: Shared & { detail: Detail; onEdit: () => void; onDeleted: () => void }) {
+export function EntryView(props: Shared & { detail: Detail; groups: Group[]; onEdit: () => void; onDeleted: () => void; onGrouped: () => void }) {
   const { detail: d, notify, copied } = props;
   const [asking, setAsking] = useState(false);
+  const [assigning, setAssigning] = useState(false);
+  const mine = props.groups.filter((g) => d.groups.includes(g.id));
   const { busy, error, run } = useAction();
   const actions = { id: d.id, notify, copied };
   return (
@@ -59,11 +62,20 @@ export function EntryView(props: Shared & { detail: Detail; onEdit: () => void; 
           ? <Hidden key={c.id} label={c.label || "Campo"} field={{ name: "custom", id: c.id }} {...actions} />
           : <Plain key={c.id} label={c.label || "Campo"} text={c.value ?? ""} field={{ name: "custom", id: c.id }} {...actions} />)}
         {d.hasNotes && <Hidden label="Notas" multiline field={{ name: "notes" }} {...actions} />}
+        <Row label="Grupos">
+          <div className="value">
+            {mine.length === 0 ? <span className="none">Ninguno</span> : <ul className="tags">{mine.map((g) => <li key={g.id}><Dot color={g.color} />{g.name}</li>)}</ul>}
+          </div>
+          <button type="button" className="quiet" onClick={() => setAssigning(true)}>Organizar</button>
+        </Row>
         {d.category && <Row label="Categoría">{d.category}</Row>}
         {d.tags.length > 0 && <Row label="Etiquetas"><Tags items={d.tags} /></Row>}
       </dl>
       {d.data.type !== "secure_note" && <History items={d.data.history} title={d.data.type === "login" ? "Contraseñas anteriores" : "Rotaciones"} {...actions} />}
       <footer>Creada el {formatDate(d.createdAt)}. Modificada el {formatDate(d.modifiedAt)}.</footer>
+      {assigning && (
+        <AssignDialog id={d.id} title={d.title} groups={props.groups} current={d.groups} onClose={() => setAssigning(false)} onSaved={() => { setAssigning(false); props.onGrouped(); }} />
+      )}
       {asking && (
         <Dialog title={`¿Eliminar «${d.title}»?`} onClose={() => setAsking(false)}>
           <p>Se borrará con su historial. Solo podrás recuperarla restaurando una copia de seguridad.</p>

@@ -3,6 +3,7 @@ mod entry_types;
 mod features;
 mod file_format;
 mod generators;
+mod groups;
 mod persistence;
 mod vectors;
 

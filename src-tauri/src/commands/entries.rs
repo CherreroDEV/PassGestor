@@ -6,8 +6,8 @@ use serde::Serialize;
 use tauri::{AppHandle, State};
 use vault_core::Secret;
 use vault_core::health::{self, Report};
-use vault_core::model::{EntryData, Id, PasswordOrigin, Security, TotpConfig};
-use vault_core::search::{self, Filter, Summary};
+use vault_core::model::{EntryData, GroupColor, Id, PasswordOrigin, Security, TotpConfig};
+use vault_core::search::{self, Filter, Overview, Summary};
 
 #[derive(Serialize)]
 pub struct Code {
@@ -54,6 +54,38 @@ pub fn entry_save(app: State<'_, App>, id: Option<String>, patch: Patch) -> Repl
 pub fn entry_delete(app: State<'_, App>, id: &str) -> Reply<()> {
     let id = Id::parse(id)?;
     app.vault().with_session(|s| s.transact(|p| p.remove(id)))
+}
+
+#[tauri::command]
+pub fn vault_overview(app: State<'_, App>) -> Reply<Overview> {
+    Ok(search::overview(app.vault().session()?.payload()))
+}
+
+/// Crea un grupo, o modifica el existente si se indica `id`.
+#[tauri::command(async)]
+pub fn group_save(app: State<'_, App>, id: Option<Id>, name: &str, description: &str, color: GroupColor) -> Reply<Id> {
+    app.vault().with_session(|s| {
+        s.transact(|p| match id {
+            Some(id) => p.update_group(id, name, description, color).map(|()| id),
+            None => p.add_group(name, description, color),
+        })
+    })
+}
+
+/// Nunca elimina entradas: solo su pertenencia al grupo.
+#[tauri::command(async)]
+pub fn group_delete(app: State<'_, App>, id: Id) -> Reply<()> {
+    app.vault().with_session(|s| s.transact(|p| p.remove_group(id)))
+}
+
+#[tauri::command(async)]
+pub fn group_reorder(app: State<'_, App>, order: Vec<Id>) -> Reply<()> {
+    app.vault().with_session(|s| s.transact(|p| p.reorder_groups(&order)))
+}
+
+#[tauri::command(async)]
+pub fn entry_set_groups(app: State<'_, App>, id: Id, groups: Vec<Id>) -> Reply<()> {
+    app.vault().with_session(|s| s.transact(|p| p.set_entry_groups(id, groups)))
 }
 
 fn totp_of(app: &App, id: &str) -> Reply<Code> {

@@ -7,12 +7,13 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Instant;
-use vault_core::model::{ApiKey, Entry, EntryData, Environment, Login, PasswordOrigin, SecureNote};
+use vault_core::model::{ApiKey, Entry, EntryData, Environment, GroupColor, Login, SecureNote};
 use vault_core::storage::StdFs;
 use vault_core::{Error, KdfParams, RecoveryKey, Secret, Session};
 
 const GOLDEN: &[u8] = include_bytes!("data/golden_v1.vault");
 const GOLDEN_2: &[u8] = include_bytes!("data/golden_v1_schema2.vault");
+const GOLDEN_3: &[u8] = include_bytes!("data/golden_v1_schema3.vault");
 const GOLDEN_PASSWORD: &str = "contraseña-de-referencia-nº1";
 const GOLDEN_RECOVERY: &str = include_str!("data/golden_v1.recovery.txt");
 
@@ -134,30 +135,41 @@ fn golden_file_with_all_entry_types_opens() {
     assert!(matches!(&e[2].data, EntryData::SecureNote(n) if n.content.expose() == "linea 1\nlinea 2\n"));
 }
 
+/// Esquema 3: grupos, con una entrada en dos a la vez.
+#[test]
+fn golden_file_with_groups_opens() {
+    let s = open_bytes(GOLDEN_3).unwrap();
+    let p = s.payload();
+    let names: Vec<_> = p.groups.iter().map(|g| (g.name.as_str(), g.description.as_str(), g.color)).collect();
+    assert_eq!(names, [("Proyecto", "Web de ejemplo", GroupColor::Teal), ("Cuenta personal", "", GroupColor::None)]);
+    let (project, account) = (p.groups[0].id, p.groups[1].id);
+    let members: Vec<_> = p.entries.iter().map(|e| e.groups.clone()).collect();
+    assert_eq!(members, [vec![project, account], vec![project], vec![]]);
+}
+
 #[test]
 #[ignore = "regenera el archivo de referencia; solo si se publica un esquema nuevo"]
 fn generate_golden_file() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/golden_v1_schema2.vault");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/golden_v1_schema3.vault");
     assert!(std::fs::metadata(&path).map_or(0, |m| m.len()) == 0, "borralo a mano si de verdad quieres regenerarlo");
     let _ = std::fs::remove_file(&path);
     let (mut s, _) =
-        Session::create(Arc::new(StdFs), &path, "Referencia 2", &pw(GOLDEN_PASSWORD), KdfParams::default(), false)
+        Session::create(Arc::new(StdFs), &path, "Referencia 3", &pw(GOLDEN_PASSWORD), KdfParams::default(), false)
             .unwrap();
     let mut login = Login::default();
-    "ana".clone_into(&mut login.username);
+    "ana@example.com".clone_into(&mut login.username);
     login.password = Secret::new("p\"ñ\\1");
-    login.password_origin = PasswordOrigin::Generated { entropy_bits: 130.925_867_010_866_23 };
     let mut key = ApiKey::default();
-    "Ejemplo".clone_into(&mut key.provider);
-    "EJEMPLO_API_KEY".clone_into(&mut key.variable);
-    key.environment = Environment::Prod;
     key.secret = Secret::new("clave-de-ejemplo");
-    key.expires_at = Some(2_000_000_000);
     let note = SecureNote { content: Secret::new("linea 1\nlinea 2\n") };
     s.transact(|p| {
-        p.add(Entry::new("Correo", EntryData::Login(login)), 1_700_000_000)?;
-        p.add(Entry::new("Ejemplo", EntryData::ApiKey(key)), 1_700_000_000)?;
-        p.add(Entry::new("Nota", EntryData::SecureNote(note)), 1_700_000_000)
+        let project = p.add_group("Proyecto", "Web de ejemplo", GroupColor::Teal)?;
+        let account = p.add_group("Cuenta personal", "", GroupColor::None)?;
+        let login = p.add(Entry::new("Correo", EntryData::Login(login)), 1_700_000_000)?;
+        let key = p.add(Entry::new("Ejemplo", EntryData::ApiKey(key)), 1_700_000_000)?;
+        p.add(Entry::new("Nota", EntryData::SecureNote(note)), 1_700_000_000)?;
+        p.set_entry_groups(login, vec![project, account])?;
+        p.set_entry_groups(key, vec![project])
     })
     .unwrap();
     s.purge_backups(&pw(GOLDEN_PASSWORD)).unwrap();

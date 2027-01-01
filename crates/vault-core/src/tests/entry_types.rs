@@ -148,13 +148,14 @@ fn unknown_types_and_fields_are_refused_instead_of_dropped() {
         good.replace("\"api_key\":", "\"passkey\":"),
         good.replace("\"provider\":", "\"nuevo\":1,\"provider\":"),
         good.replace("\"title\":", "\"nuevo\":1,\"title\":"),
-        good.replace("\"schema\":2", "\"schema\":1"),
+        good.replace("\"schema\":3", "\"schema\":1"),
+        good.replace("\"schema\":3", "\"schema\":2"),
     ] {
         assert_ne!(bad, good);
         assert_eq!(migrate::parse(bad.as_bytes()).unwrap_err(), Error::MalformedPayload);
     }
-    for schema in [0, 3, 99] {
-        let text = good.replace("\"schema\":2", &format!("\"schema\":{schema}"));
+    for schema in [0, 4, 99] {
+        let text = good.replace("\"schema\":3", &format!("\"schema\":{schema}"));
         assert_eq!(migrate::parse(text.as_bytes()).unwrap_err(), Error::UnsupportedSchema);
     }
     let (_, file) = seal(&mut SeededRng::new(2), &header, &dek, &p).unwrap();

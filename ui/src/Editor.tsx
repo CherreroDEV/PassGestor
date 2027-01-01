@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Generator } from "./Generator";
-import { api, type Detail, type Environment, type Field, type Kind, type Patch } from "./ipc";
+import { GroupPicker } from "./Groups";
+import { api, type Detail, type Environment, type Field, type Group, type Kind, type Patch } from "./ipc";
 import { Check, Dialog, Input, Problem, TextArea, useAction } from "./ui";
 import { dateToExpiry, expiryToDate, splitList } from "./util";
 
@@ -9,10 +10,11 @@ import { dateToExpiry, expiryToDate, splitList } from "./util";
 type Control = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 interface Row { key: string; id: string | null; label: string; hidden: boolean; value: string | null }
 
-export function Editor(props: { kind: Kind; detail: Detail | null; onCancel: () => void; onSaved: (id: string) => void }) {
+export function Editor(props: { kind: Kind; detail: Detail | null; groups: Group[]; initialGroup?: string; onCancel: () => void; onSaved: (id: string) => void }) {
   const { kind, detail } = props;
   const form = useRef<HTMLFormElement>(null);
   const [rows, setRows] = useState<Row[]>(() => (detail?.custom ?? []).map((c) => ({ key: c.id, ...c })));
+  const [groups, setGroups] = useState<string[]>(detail?.groups ?? (props.initialGroup ? [props.initialGroup] : []));
   const [generating, setGenerating] = useState(false);
   const { busy, error, run } = useAction();
   const data = detail?.data;
@@ -47,6 +49,7 @@ export function Editor(props: { kind: Kind; detail: Detail | null; onCancel: () 
           id: r.id, label: text(`label-${r.key}`), hidden: checked(`hidden-${r.key}`),
           value: r.id && el(`value-${r.key}`).dataset.dirty === undefined ? null : text(`value-${r.key}`),
         })),
+        groups,
         data: body(),
       }));
     });
@@ -104,6 +107,11 @@ export function Editor(props: { kind: Kind; detail: Detail | null; onCancel: () 
         <Input label="Etiquetas" name="tags" defaultValue={detail?.tags.join(", ")} hint="Separadas por comas" />
       </div>
       <SecretArea label="Notas" name="notes" rows={4} id={detail?.id} field={{ name: "notes" }} exists={detail?.hasNotes} />
+
+      <fieldset>
+        <legend>Grupos</legend>
+        <GroupPicker groups={props.groups} selected={groups} onChange={setGroups} />
+      </fieldset>
 
       <fieldset>
         <legend>Campos personalizados</legend>

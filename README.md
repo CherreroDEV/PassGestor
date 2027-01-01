@@ -15,6 +15,14 @@ Gestor de **contraseñas, claves de API y notas seguras** para Windows, cifrado 
 | **Clave de API o token** | Proveedor, entorno (`dev`, `staging`, `prod` u otro), variable de entorno, identificador público, secreto, token de refresco, permisos, caducidad, rotaciones |
 | **Nota segura** | Texto multilínea para claves PEM/SSH, códigos de recuperación o configuración |
 
+### Agrupaciones
+
+- **Grupos propios**, con nombre, descripción y color, para reunir por ejemplo todo lo de un proyecto: contraseñas, claves de API y notas. Una entrada puede estar en varios grupos sin duplicarse, y eliminar un grupo nunca elimina sus entradas.
+- **Vista por correo** automática: reúne las cuentas que usan la misma dirección y muestra cuántas son.
+- **Filtros** por tipo y entorno, y búsqueda, dentro de cualquier grupo.
+
+Los grupos se guardan cifrados dentro de la bóveda, como todo lo demás.
+
 Además:
 
 - **Generador** de contraseñas y de frases de palabras en español o inglés, con su entropía exacta.
@@ -165,7 +173,7 @@ pwsh tools/check-network.ps1 target\release\passgestor.exe
 |---|---|
 | `crates/vault-core` | Formato, cifrado, generador, TOTP y auditoría. Sin `unsafe` ni dependencias de Windows |
 | `crates/os-guard` | Portapapeles, memoria y eventos de Windows. El único código propio con `unsafe` |
-| `src-tauri` | Ventana, permisos y los 35 comandos que puede usar la interfaz |
+| `src-tauri` | Ventana, permisos y los 40 comandos que puede usar la interfaz |
 | `ui` | Interfaz en React y TypeScript |
 | `tools` | Verificador, pruebas y publicación |
 
@@ -179,7 +187,7 @@ El código tiene licencia [MIT](LICENSE). Las dos listas de palabras tienen lice
 
 ## English
 
-**PassGestor** is an offline, encrypted manager for passwords, API keys and secure notes on Windows. The interface is in Spanish. Everything lives in a single `.vault` file: no account, no cloud, no telemetry.
+**PassGestor** is an offline, encrypted manager for passwords, API keys and secure notes on Windows. The interface is in Spanish. Everything lives in a single `.vault` file: no account, no cloud, no telemetry. Entries can belong to several groups at once, and logins are also grouped automatically by email address.
 
 - **Cryptography:** Argon2id (128 MiB) derives a key that wraps a random data key; contents are sealed with XChaCha20-Poly1305 and the whole header is authenticated. It relies on RustCrypto libraries.
 - **Not externally audited.** It has an extensive test suite, but no independent expert has reviewed it. Keep a backup.

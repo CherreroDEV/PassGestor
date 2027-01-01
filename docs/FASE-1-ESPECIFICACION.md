@@ -155,12 +155,17 @@ El relleno va cifrado, así que su contenido es irrelevante; lo que importa es l
 ### 2.7 Esquema lógico del payload (JSON)
 
 ```text
-Payload { schema: 2, revision: u64, name, created_at, modified_at,
+Payload { schema: 3, revision: u64, name, created_at, modified_at,
           security: { autolock_secs, clipboard_secs, lock_on_minimize, block_capture },
+          groups: [Group],
           entries: [Entry] }
+
+Group   { id: 16 bytes hex, name, description,
+          color: none | red | orange | green | teal | blue | purple | pink }
 
 Entry   { id: 16 bytes hex, title, category, tags[], notes*, favorite, created_at, modified_at,
           custom: [{ id, label, value*, hidden }],
+          groups: [id de Group],
           data: { login: Login } | { api_key: ApiKey } | { secure_note: { content* } } }
 
 Login   { username, password*, password_origin, password_changed_at, urls[],
@@ -177,9 +182,19 @@ password_origin = Generated { entropy_bits } | Manual | Imported
 * = secreto: envuelto en SecretString, nunca incluido en listados
 ```
 
-Los ajustes de seguridad viven **dentro** del payload para que queden autenticados. Un `schema` superior al soportado, un tipo de entrada o un campo desconocidos provocan rechazo sin escribir: es preferible no abrir a perder datos en silencio. El esquema 1, en el que todas las entradas eran inicios de sesión, se migra al abrir y se reescribe en el siguiente guardado. Los tiempos son segundos Unix.
+Los ajustes de seguridad viven **dentro** del payload para que queden autenticados. Un `schema` superior al soportado, un tipo de entrada o un campo desconocidos provocan rechazo sin escribir: es preferible no abrir a perder datos en silencio. Los esquemas 1 (todas las entradas eran inicios de sesión) y 2 (sin grupos) se migran al abrir y se reescriben en el siguiente guardado; la copia `.bak` conserva el original. Cada esquema admite exactamente sus campos. Una versión de PassGestor anterior al esquema 3 no puede abrir una bóveda ya actualizada, y avisa de ello. Los tiempos son segundos Unix.
 
 JSON, y no un formato binario, porque se parsea solo tras autenticar, ya forma parte del árbol de Tauri y facilita las migraciones. Contrapartida: `serde_json` puede dejar en el heap copias temporales de cadenas con escapes sin poner a cero.
+
+#### Grupos
+
+La relación es N:M y se guarda en un solo sitio: cada entrada contiene los identificadores de sus grupos, sin repetidos. Una asignación a un grupo inexistente impide guardar. El orden de `groups` es el que elige el usuario. Los nombres no pueden repetirse, sin distinguir mayúsculas; el límite es de 500 grupos.
+
+- Eliminar un grupo borra su identificador de todas las entradas y no modifica nada más en ellas.
+- Cambiar los grupos de una entrada no altera su fecha de modificación.
+- Nombres, descripciones, colores y asignaciones existen solo dentro del payload cifrado. La cabecera no varía y el archivo de preferencias no los contiene.
+
+La **vista por correo** no se almacena. Se calcula en cada consulta, con la bóveda abierta, a partir del usuario de los inicios de sesión: se quitan los espacios de los extremos, se pasa a minúsculas y se descarta lo que no tenga forma de correo.
 
 ### 2.8 Algoritmo de apertura (orden obligatorio)
 
@@ -346,7 +361,12 @@ Reglas:
 | `vault_upgrade_kdf` | `password, memoryMib, passes` | — | abierta |
 | `backup_list` / `backup_restore` | `ref` / `ref, backupId, password` | `[{ id, date }]` / — | bloqueada |
 | `backup_purge` | `password` | `{ deleted }` | abierta |
-| `entry_query` | `text, filter, sort` | `EntrySummary[]` | abierta |
+| `entry_query` | `text, filter` (tipo, entorno, favoritas, grupo, sin grupo, correo, categoría, etiqueta) | `EntrySummary[]` | abierta |
+| `vault_overview` | — | `{ groups[] con recuento, ungrouped, emails[] con recuento, environments[] }` | abierta |
+| `group_save` | `id?, name, description, color` | `id` | abierta |
+| `group_delete` | `id` | — | abierta |
+| `group_reorder` | `order`: todos los identificadores, una vez cada uno | — | abierta |
+| `entry_set_groups` | `id, groups[]` | — | abierta |
 | `entry_get` | `id` | `EntryDetail`, sin secretos | abierta |
 | `entry_reveal` | `id, FieldRef` | `string` | abierta |
 | `entry_save` | `id?, patch` (cada secreto: `keep` o `set`) | `{ id }` | abierta |

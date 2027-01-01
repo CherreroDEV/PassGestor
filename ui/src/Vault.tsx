@@ -1,22 +1,27 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { About } from "./About";
 import { EntryView } from "./EntryView";
 import { Editor } from "./Editor";
 import { Generator } from "./Generator";
+import { DeleteGroup, Dot, GroupDialog } from "./Groups";
 import { Health } from "./Health";
-import { api, type Detail, type Kind, message, type Status, type Summary } from "./ipc";
+import { api, type Detail, type Filter, type Group, type Kind, message, type Overview, type Status, type Summary } from "./ipc";
 import { Settings } from "./Settings";
 import { Dialog, Icon, type IconName } from "./ui";
-import { expiry, nowSecs } from "./util";
+import { expiry, move, nowSecs } from "./util";
 
-type Section = "all" | "star" | Kind | "dice" | "health" | "settings" | "info";
+type Fixed = "all" | "star" | Kind | "dice" | "health" | "settings" | "info";
+type Section = Fixed | "ungrouped" | `group:${string}` | `email:${string}`;
 type Pane = { mode: "empty" } | { mode: "view"; detail: Detail } | { mode: "edit"; kind: Kind; detail: Detail | null };
 
-const LISTS: [Section, string][] = [
+const LISTS: [Fixed, string][] = [
   ["all", "Todo"], ["star", "Favoritas"], ["login", "Contraseñas"], ["api_key", "Claves de API"], ["secure_note", "Notas seguras"],
 ];
-const TOOLS: [Section, string][] = [["dice", "Generador"], ["health", "Salud"], ["settings", "Ajustes"], ["info", "Acerca de"]];
-const isList = (s: Section) => LISTS.some(([id]) => id === s);
+const TOOLS: [Fixed, string][] = [["dice", "Generador"], ["health", "Salud"], ["settings", "Ajustes"], ["info", "Acerca de"]];
+const isList = (s: Section) => !TOOLS.some(([id]) => id === s);
+const isKind = (s: Section): s is Kind => s === "login" || s === "api_key" || s === "secure_note";
+const after = (s: Section, prefix: string) => (s.startsWith(prefix) ? s.slice(prefix.length) : undefined);
+const EMPTY: Overview = { groups: [], ungrouped: 0, emails: [], environments: [] };
 export const KINDS: Record<Kind, string> = { login: "Contraseña", api_key: "Clave de API o token", secure_note: "Nota segura" };
 
 export interface Shared { notify: (text: string) => void; copied: (seconds: number) => void }
@@ -25,17 +30,33 @@ export function Vault(props: Shared & { status: Status; refresh: () => Promise<v
   const { status, refresh, notify, copied } = props;
   const [section, setSection] = useState<Section>("all");
   const [text, setText] = useState("");
+  const [kind, setKind] = useState<Kind | "">("");
+  const [environment, setEnvironment] = useState("");
   const [items, setItems] = useState<Summary[]>([]);
+  const [overview, setOverview] = useState<Overview>(EMPTY);
+  const [editing, setEditing] = useState<Group | "new" | null>(null);
+  const [deleting, setDeleting] = useState<Group | null>(null);
   const [pane, setPane] = useState<Pane>({ mode: "empty" });
   const [choosing, setChoosing] = useState(false);
   const [leaving, setLeaving] = useState<(() => void) | null>(null);
   const [older, setOlder] = useState(props.older);
   const search = useRef<HTMLInputElement>(null);
 
+  const groupId = after(section, "group:");
+  const group = overview.groups.find((g) => g.id === groupId);
   const load = useCallback(async () => {
-    const kind = section === "login" || section === "api_key" || section === "secure_note" ? section : undefined;
-    setItems(await api.query(text, { kind, favorites: section === "star" }));
-  }, [section, text]);
+    const filter: Filter = {
+      kind: isKind(section) ? section : kind || undefined,
+      environment: environment || undefined,
+      favorites: section === "star",
+      ungrouped: section === "ungrouped",
+      group: after(section, "group:"),
+      email: after(section, "email:"),
+    };
+    const [found, all] = await Promise.all([api.query(text, filter), api.overview()]);
+    setItems(found);
+    setOverview(all);
+  }, [section, text, kind, environment]);
   useEffect(() => { void load().catch(() => {}); }, [load]);
 
   /** Pide confirmación antes de abandonar una edición. */
@@ -47,8 +68,8 @@ export function Vault(props: Shared & { status: Status; refresh: () => Promise<v
       notify(message(e));
     }
   };
-  const go = (s: Section) => leave(() => { setSection(s); setPane({ mode: "empty" }); });
-  const openFromTool = (id: string) => { setText(""); setSection("all"); void show(id); };
+  const go = (s: Section) => leave(() => { setSection(s); setKind(""); setEnvironment(""); setPane({ mode: "empty" }); });
+  const openFromTool = (id: string) => { setText(""); setKind(""); setEnvironment(""); setSection("all"); void show(id); };
   const start = (kind: Kind) => { setChoosing(false); if (!isList(section)) setSection("all"); setPane({ mode: "edit", kind, detail: null }); };
 
   useEffect(() => {
@@ -73,7 +94,22 @@ export function Vault(props: Shared & { status: Status; refresh: () => Promise<v
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  const link = ([id, label]: [Section, string]) => (
+  const reorder = async (step: -1 | 1) => {
+    const order = move(overview.groups.map((g) => g.id), overview.groups.findIndex((g) => g.id === groupId), step);
+    if (!order) return;
+    try {
+      await api.reorderGroups(order);
+      await load();
+    } catch (e) {
+      notify(message(e));
+    }
+  };
+  const counted = (id: Section, label: string, count: number, mark: ReactNode) => (
+    <button key={id} type="button" className="counted" aria-current={section === id ? "page" : undefined} title={label} onClick={() => go(id)}>
+      {mark}<span className="label">{label}</span><span className="count">{count}</span>
+    </button>
+  );
+  const link = ([id, label]: [Fixed, string]) => (
     <button key={id} type="button" aria-current={section === id ? "page" : undefined} onClick={() => go(id)}>
       <Icon name={id as IconName} />{label}
     </button>
@@ -85,6 +121,18 @@ export function Vault(props: Shared & { status: Status; refresh: () => Promise<v
       <nav className="rail" aria-label="Secciones">
         <p className="vaultname" title={status.vaultName ?? ""}>{status.vaultName}</p>
         {LISTS.map(link)}
+        <details open>
+          <summary>Grupos</summary>
+          {overview.groups.map((g) => counted(`group:${g.id}`, g.name, g.count, <Dot color={g.color} />))}
+          {counted("ungrouped", "Sin grupo", overview.ungrouped, <Dot color="none" />)}
+          <button type="button" className="add" onClick={() => leave(() => setEditing("new"))}><Icon name="plus" />Nuevo grupo</button>
+        </details>
+        {overview.emails.length > 0 && (
+          <details>
+            <summary>Por correo</summary>
+            {overview.emails.map((e) => counted(`email:${e.email}`, e.email, e.count, <Icon name="mail" />))}
+          </details>
+        )}
         <hr />
         {TOOLS.map(link)}
         <button type="button" className="locknow" onClick={() => void api.lock()} title="Ctrl+L"><Icon name="lock" />Bloquear</button>
@@ -97,6 +145,30 @@ export function Vault(props: Shared & { status: Status; refresh: () => Promise<v
               <input ref={search} type="search" value={text} onChange={(e) => setText(e.target.value)} placeholder="Buscar" aria-label="Buscar" title="Ctrl+F" autoComplete="off" spellCheck={false} />
               <button type="button" className="primary square" aria-label="Nueva entrada" title="Nueva entrada (Ctrl+N)" onClick={() => leave(() => setChoosing(true))}><Icon name="plus" /></button>
             </div>
+            <div className="filters">
+              {!isKind(section) && (
+                <select value={kind} aria-label="Filtrar por tipo" name="filter-kind" onChange={(e) => setKind(e.target.value as Kind | "")}>
+                  <option value="">Tipo: todos</option><option value="login">Contraseñas</option><option value="api_key">Claves de API</option><option value="secure_note">Notas</option>
+                </select>
+              )}
+              {section !== "login" && section !== "secure_note" && overview.environments.length > 0 && (
+                <select value={environment} aria-label="Filtrar por entorno" name="filter-environment" onChange={(e) => setEnvironment(e.target.value)}>
+                  <option value="">Entorno: todos</option>{overview.environments.map((n) => <option key={n}>{n}</option>)}
+                </select>
+              )}
+            </div>
+            {group && (
+              <header className="grouphead">
+                <h2><Dot color={group.color} />{group.name}</h2>
+                {group.description && <p>{group.description}</p>}
+                <div>
+                  <button type="button" className="square quiet" aria-label="Subir grupo" title="Subir" disabled={overview.groups[0]?.id === group.id} onClick={() => void reorder(-1)}><Icon name="up" /></button>
+                  <button type="button" className="square quiet" aria-label="Bajar grupo" title="Bajar" disabled={overview.groups.at(-1)?.id === group.id} onClick={() => void reorder(1)}><Icon name="down" /></button>
+                  <button type="button" className="square quiet" aria-label="Editar grupo" title="Editar grupo" onClick={() => setEditing(group)}><Icon name="edit" /></button>
+                  <button type="button" className="quiet" onClick={() => setDeleting(group)}>Eliminar grupo</button>
+                </div>
+              </header>
+            )}
             <ul>
               {items.map((i) => (
                 <li key={i.id}>
@@ -108,7 +180,7 @@ export function Vault(props: Shared & { status: Status; refresh: () => Promise<v
                 </li>
               ))}
             </ul>
-            {items.length === 0 && <p className="empty">{text ? `Nada coincide con «${text}».` : section === "star" ? "Marca una entrada como favorita para tenerla aquí." : "Todavía no hay entradas. Crea la primera con el botón +."}</p>}
+            {items.length === 0 && <p className="empty">{text || kind || environment ? "Nada coincide con la búsqueda y los filtros." : group ? "Este grupo está vacío. Crea aquí una entrada con +, o añade una existente con «Organizar»." : section === "ungrouped" ? "Todas las entradas están en algún grupo." : section === "star" ? "Marca una entrada como favorita para tenerla aquí." : "Todavía no hay entradas. Crea la primera con el botón +."}</p>}
           </section>
           <section className="pane" aria-label="Detalle">
             {older && (
@@ -122,6 +194,8 @@ export function Vault(props: Shared & { status: Status; refresh: () => Promise<v
               <EntryView
                 key={pane.detail.id + pane.detail.modifiedAt}
                 detail={pane.detail}
+                groups={overview.groups}
+                onGrouped={() => { void load(); void show(pane.detail.id); }}
                 notify={notify}
                 copied={copied}
                 onEdit={() => setPane({ mode: "edit", kind: pane.detail.data.type, detail: pane.detail })}
@@ -133,6 +207,8 @@ export function Vault(props: Shared & { status: Status; refresh: () => Promise<v
                 key={pane.detail?.id ?? pane.kind}
                 kind={pane.kind}
                 detail={pane.detail}
+                groups={overview.groups}
+                initialGroup={groupId}
                 onCancel={() => setPane(pane.detail ? { mode: "view", detail: pane.detail } : { mode: "empty" })}
                 onSaved={(id) => { notify("Entrada guardada."); void load(); void show(id); }}
               />
@@ -155,6 +231,20 @@ export function Vault(props: Shared & { status: Status; refresh: () => Promise<v
           </div>
           <div className="actions"><button type="button" onClick={() => setChoosing(false)}>Cancelar</button></div>
         </Dialog>
+      )}
+      {editing && (
+        <GroupDialog
+          group={editing === "new" ? null : editing}
+          onClose={() => setEditing(null)}
+          onSaved={(id) => { const created = editing === "new"; setEditing(null); if (created) go(`group:${id}`); else void load(); }}
+        />
+      )}
+      {deleting && (
+        <DeleteGroup
+          group={deleting}
+          onClose={() => setDeleting(null)}
+          onDeleted={() => { setDeleting(null); setPane({ mode: "empty" }); setSection("all"); notify("Grupo eliminado. Sus entradas siguen en la bóveda."); }}
+        />
       )}
       {leaving && (
         <Dialog title="¿Descartar los cambios?" onClose={() => setLeaving(null)}>

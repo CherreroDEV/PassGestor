@@ -36,7 +36,25 @@ export interface Summary {
   expiresAt: number | null;
   modifiedAt: number;
 }
-export interface Filter { kind?: Kind; favorites?: boolean; category?: string; tag?: string }
+export interface Filter {
+  kind?: Kind;
+  favorites?: boolean;
+  category?: string;
+  tag?: string;
+  group?: string;
+  ungrouped?: boolean;
+  email?: string;
+  environment?: string;
+}
+export const COLORS = ["none", "red", "orange", "green", "teal", "blue", "purple", "pink"] as const;
+export type GroupColor = (typeof COLORS)[number];
+export interface Group { id: string; name: string; description: string; color: GroupColor; count: number }
+export interface Overview {
+  groups: Group[];
+  ungrouped: number;
+  emails: { email: string; count: number }[];
+  environments: string[];
+}
 export interface Past { replacedAt: number; keyId: string; hasRefreshToken: boolean }
 export interface LoginDetail {
   type: "login";
@@ -72,6 +90,7 @@ export interface Detail {
   createdAt: number;
   modifiedAt: number;
   custom: { id: string; label: string; hidden: boolean; value: string | null }[];
+  groups: string[];
   data: LoginDetail | ApiKeyDetail | NoteDetail;
 }
 export type Field =
@@ -87,6 +106,7 @@ export interface Patch {
   favorite: boolean;
   notes: string | null;
   custom: { id: string | null; label: string; hidden: boolean; value: string | null }[];
+  groups: string[];
   data:
     | { login: { username: string; password: string | null; urls: string[]; totp: string | null } }
     | {
@@ -149,6 +169,12 @@ export const api = {
   reveal: (id: string, field: Field) => invoke<string>("entry_reveal", { id, field }),
   save: (id: string | null, patch: Patch) => invoke<string>("entry_save", { id, patch }),
   remove: (id: string) => invoke<void>("entry_delete", { id }),
+  overview: () => invoke<Overview>("vault_overview"),
+  saveGroup: (id: string | null, name: string, description: string, color: GroupColor) =>
+    invoke<string>("group_save", { id, name, description, color }),
+  removeGroup: (id: string) => invoke<void>("group_delete", { id }),
+  reorderGroups: (order: string[]) => invoke<void>("group_reorder", { order }),
+  setGroups: (id: string, groups: string[]) => invoke<void>("entry_set_groups", { id, groups }),
   totp: (id: string) => invoke<{ code: string; remaining: number; period: number }>("totp_code", { id }),
   /** El secreto va de Rust al portapapeles sin pasar por aquí. `null` copia el código 2FA. */
   copy: (id: string, field: Field | null) => invoke<number>("clipboard_copy", { id, field }),
